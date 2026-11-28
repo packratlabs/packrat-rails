@@ -11,7 +11,6 @@ require_relative "packrat/otel/query_names"
 require_relative "packrat/otel"
 require_relative "packrat/rack_span"
 require_relative "packrat/browser"
-require_relative "packrat/railtie" if defined?(Rails::Railtie)
 
 module Packrat
   class << self
@@ -57,3 +56,7 @@ module Packrat
     end
   end
 end
+
+# Last: an app that loaded ActionController::Base before this gem runs the Railtie's on_load hook at once,
+# and the hook calls Packrat.guard.
+require_relative "packrat/railtie" if defined?(Rails::Railtie)

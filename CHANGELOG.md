@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.4
+
+- **The gem loads when another gem loaded `ActionController::Base` first.** Listed after
+  `omniauth-rails_csrf_protection` in a `Gemfile`, 0.5.3 failed to load with `undefined method 'guard'
+  for module Packrat`, and so did `bin/rails generate packrat`. You no longer need to list
+  `packrat-rails` first.
+
 ## 0.5.3
 
 - **An email address in a URL is redacted when it is URL-encoded.** A query string such as
