@@ -18,6 +18,13 @@ class BootTest < Minitest::Test
     assert_equal 6, result["render_spans"]
   end
 
+  def test_boots_when_action_controller_loaded_first
+    output, status = Open3.capture2e({ "RAILS_ENV" => "production" }, RbConfig.ruby, "-Ilib", File.expand_path("boot/early_controller.rb", __dir__))
+    assert status.success?, output
+
+    assert_equal({ "outcome" => "configured", "macros" => true }, JSON.parse(output.lines.last))
+  end
+
   def test_pages_send_browser_events
     output, status = Open3.capture2e({ "RAILS_ENV" => "production" }, RbConfig.ruby, "-Ilib", File.expand_path("boot/browser.rb", __dir__))
     assert status.success?, output
