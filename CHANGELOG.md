@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5
+
+- **Set how many spans one trace keeps.** Each process keeps the first 5,000 spans of a trace and
+  drops the rest, so a long job loses most of its work. Set `PACKRAT_TRACE_SPAN_LIMIT` or
+  `config.trace_span_limit` to keep more, or `0` to keep every span. The variable wins over the
+  initializer.
+
 ## 0.5.4
 
 - **The gem loads when another gem loaded `ActionController::Base` first.** Listed after

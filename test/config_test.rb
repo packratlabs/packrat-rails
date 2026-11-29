@@ -125,6 +125,25 @@ class ConfigTest < PackratTest
     assert_kind_of Proc, own.redactor
   end
 
+  def test_trace_span_limit_from_the_initializer_or_the_variable
+    assert_equal 5_000, config.trace_span_limit
+    assert_equal 1_000_000, config({ "PACKRAT_TRACE_SPAN_LIMIT" => "1000000" }).trace_span_limit
+    assert_nil config({ "PACKRAT_TRACE_SPAN_LIMIT" => "0" }).trace_span_limit
+
+    from_initializer = config
+    from_initializer.trace_span_limit = 20_000
+    assert_equal 20_000, from_initializer.trace_span_limit
+
+    overridden = config({ "PACKRAT_TRACE_SPAN_LIMIT" => "50000" })
+    overridden.trace_span_limit = 20_000
+    assert_equal 50_000, overridden.trace_span_limit
+  end
+
+  def test_an_unreadable_trace_span_limit_keeps_the_default
+    assert_equal 5_000, config({ "PACKRAT_TRACE_SPAN_LIMIT" => "lots" }).trace_span_limit
+    assert_equal 5_000, config({ "PACKRAT_TRACE_SPAN_LIMIT" => "-1" }).trace_span_limit
+  end
+
   def test_debug_export_from_the_initializer_or_the_variable
     refute config.debug_export?
     assert_predicate config({ "PACKRAT_DEBUG_EXPORT" => "1" }), :debug_export?

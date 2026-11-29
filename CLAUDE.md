@@ -34,7 +34,7 @@ them for Packrat from environment variables, and adds no instrumentation of its 
   frames, query shapes. A change that drops one of those from strict is a regression.
 - **An app adds to the gem's setup with `ActiveSupport.on_load(:packrat) { |setup| ... }`**, which
   runs after the decision. `Packrat.configure` sets the ingest key, the URL, the privacy level, the app's own redaction
-  (`redact_keys`, `redact_patterns`, a `redact` block), `debug_export` and `browser`, and nothing else; it is what
+  (`redact_keys`, `redact_patterns`, a `redact` block), `debug_export`, `browser` and `trace_span_limit`, and nothing else; it is what
   `bin/rails generate packrat --ingest-key=…` writes to `config/initializers/packrat.rb`, and
   `PACKRAT_INGEST_KEY` wins over it. The key arrives after the Railtie's initializers run, so the
   middleware is placed on `Config#allowed?`, never `enabled?`.
