@@ -16,7 +16,7 @@ module Packrat
     DISTRO_ATTRIBUTES = { "telemetry.distro.name" => "packrat-rails", "telemetry.distro.version" => VERSION }.freeze
 
     attr_reader :rails_env, :app_name, :redactor
-    attr_writer :ingest_key, :ingest_url, :privacy, :redact_keys, :redact_patterns, :debug_export, :browser
+    attr_writer :ingest_key, :ingest_url, :privacy, :redact_keys, :redact_patterns, :debug_export, :browser, :trace_span_limit
 
     def initialize(env: ENV, rails_env: nil, app_name: nil, tasks: nil)
       @env = env
@@ -116,6 +116,16 @@ module Packrat
     # The variable wins over the initializer, so PACKRAT_DEBUG_EXPORT=0 silences a committed setting.
     def debug_export?
       set?("PACKRAT_DEBUG_EXPORT") ? flag?("PACKRAT_DEBUG_EXPORT") : !!@debug_export
+    end
+
+    # The most spans one trace keeps in a process; nil keeps them all. PACKRAT_TRACE_SPAN_LIMIT wins
+    # over the initializer, and 0 means no limit.
+    def trace_span_limit
+      value = [ present(@env["PACKRAT_TRACE_SPAN_LIMIT"]), @trace_span_limit ].compact.first
+      limit = Integer(value.to_s, exception: false) if value
+      return Otel::TraceBudget::SPANS if limit.nil? || limit.negative?
+
+      limit.zero? ? nil : limit
     end
 
     def service_name

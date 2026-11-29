@@ -78,6 +78,25 @@ class SetupTest < PackratTest
     refute(OpenTelemetry.tracer_provider.instance_variable_get(:@span_processors).any?(Packrat::Otel::QueryNames), "no driver, so no query names")
   end
 
+  def test_configure_keeps_5000_spans_a_trace_by_default
+    run_setup(config)
+
+    assert_match "TraceBudget{5000}", OpenTelemetry.tracer_provider.sampler.description
+  end
+
+  def test_configure_takes_the_trace_span_limit
+    run_setup(config({ "PACKRAT_TRACE_SPAN_LIMIT" => "1000000" }))
+
+    assert_match "TraceBudget{1000000}", OpenTelemetry.tracer_provider.sampler.description
+  end
+
+  def test_configure_keeps_every_span_when_the_limit_is_0
+    run_setup(config({ "PACKRAT_TRACE_SPAN_LIMIT" => "0" }))
+
+    assert_match "RootKindSampler", OpenTelemetry.tracer_provider.sampler.description
+    refute_match "TraceBudget", OpenTelemetry.tracer_provider.sampler.description
+  end
+
   def test_configure_leaves_a_sampler_named_by_the_environment
     run_setup(config({ "OTEL_TRACES_SAMPLER" => "always_on" }))
 

@@ -177,7 +177,12 @@ module Packrat
 
       def use_sampler
         OpenTelemetry.tracer_provider.sampler =
-          OpenTelemetry::SDK::Trace::Samplers.parent_based(root: RootKindSampler.new, local_parent_sampled: TraceBudget.new)
+          OpenTelemetry::SDK::Trace::Samplers.parent_based(root: RootKindSampler.new, local_parent_sampled: local_parent_sampler)
+      end
+
+      def local_parent_sampler
+        limit = @config.trace_span_limit
+        limit ? TraceBudget.new(spans: limit) : OpenTelemetry::SDK::Trace::Samplers::ALWAYS_ON
       end
 
       def install(name)
