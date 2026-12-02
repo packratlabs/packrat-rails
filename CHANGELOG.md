@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1
+
+- **Every request that runs a changed line carries its pull request.** In 0.6.0 only the first request in each
+  process that ran a line was tagged, because Ruby's oneshot line coverage removes the line's event, and the
+  probe's with it, the first time the line runs. Each probe is now placed again after each of its lines first runs.
+  With YJIT on, placing a probe stops the process for 12 to 22 ms, so there a line is still tagged only the first
+  time it runs in a process.
+
 ## 0.6.0
 
 - **Which code ran.** In production, each process sends the lines of your app that ran, and each request or

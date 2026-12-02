@@ -43,7 +43,7 @@ end
 Shop::App.initialize!
 
 changed = []
-Packrat::Probes.define_singleton_method(:hit) { |pull| changed << pull }
+Packrat::Probes.define_singleton_method(:hit) { |pull, *| changed << pull }
 Widget.price(2)
 
 puts JSON.generate(

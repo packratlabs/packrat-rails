@@ -91,6 +91,19 @@ class ProbesTest < PackratTest
     assert_equal 0, Packrat::Probes.roots.size
   end
 
+  def test_a_probed_line_tags_every_request_while_oneshot_coverage_runs
+    started = !::Coverage.running?
+    ::Coverage.start(oneshot_lines: true) if started
+    load "#{@root}/app/lib/probe_target.rb"
+    place([ [ 5, 601 ] ])
+
+    3.times { |n| @tracer.in_span("GET /cart #{n}") { ProbeTarget.price(2) } }
+
+    assert_equal [ [ 601 ] ] * 3, 3.times.map { |n| changed("GET /cart #{n}") }
+  ensure
+    ::Coverage.result(stop: true, clear: true) if started
+  end
+
   def test_places_nothing_once_the_budget_is_spent
     placement = place([ [ 3, 600 ], [ 5, 601 ] ], budget: -1)
 
