@@ -59,7 +59,9 @@ them for Packrat from environment variables, and adds no instrumentation of its 
   alone; Ruby's master has the same code), so a probe in a counted file fires once a process. `Probes.ask` gets
   the list from the Railtie's initializer, before `config/initializers` and the app's code load, and
   `Probes::Uncounted` (`load_iseq`, prepended in front of Bootsnap's) compiles each listed file with
-  `compile_file`, which gives it no place in Coverage's result. The probes report those files' lines
+  `compile_file(path, coverage_enabled: false)`, which gives it no place in Coverage's result. Keep the option: Ruby 3.3
+  counts no file compiled that way, and 3.4 and 4.0 count it without the option. Run the tests on 3.4 too
+  (`ruby:3.4` in Docker) when you change this. The probes report those files' lines
   (`loaded_lines`, `ran_lines`). Templates are not counted at all, because `eval: true` cannot leave one out.
   **Do not count in `lines` mode instead**: it keeps every event, YJIT then compiles no counted line, and Packrat's
   ingest ran 70% slower with only its own files counted (34% more CPU on its pages with every gem counted).

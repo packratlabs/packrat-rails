@@ -207,7 +207,8 @@ module Packrat
         return (super if defined?(super)) unless Packrat::Probes.uncounted.key?(path)
 
         begin
-          Packrat::Probes.compiled[path] = RubyVM::InstructionSequence.compile_file(path)
+          # Ruby 3.4 and later count a file compiled here unless told not to; 3.3 never counted one.
+          Packrat::Probes.compiled[path] = RubyVM::InstructionSequence.compile_file(path, coverage_enabled: false)
         rescue ScriptError, StandardError
           # Ruby compiles the file itself and raises what is wrong with it.
           nil
@@ -343,7 +344,8 @@ module Packrat
       def targets(ruby)
         mine, loaded = ruby.partition { |path, _| @compiled.key?(path) }.map(&:to_h)
         counted = ::Coverage.running?
-        uncounted = mine.flat_map { |path, lines| self.class.bodies(@compiled[path]).map { |iseq| [ iseq, lines, path, false ] } }
+        counts = counted ? ::Coverage.peek_result : {}
+        uncounted = mine.flat_map { |path, lines| self.class.bodies(@compiled[path]).map { |iseq| [ iseq, lines, path, counts.key?(path) ] } }
         (uncounted + held(loaded).map { |method, lines, path| [ method, lines, path, counted ] }).filter_map do |target, lines, path, once|
           iseq = target.is_a?(RubyVM::InstructionSequence) ? target : RubyVM::InstructionSequence.of(target)
           held = lines.slice(*self.class.lines_of(iseq)) if iseq
