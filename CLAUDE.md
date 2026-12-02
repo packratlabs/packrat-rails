@@ -51,7 +51,17 @@ them for Packrat from environment variables, and adds no instrumentation of its 
   before the app's code; it never starts when something else runs `Coverage`, and the decision stops it when the
   gem sends nothing. `Probes.start` runs in `Packrat.start`, inside the gem's `after_initialize` block, which comes
   before Rails' `:enable_yjit`: with YJIT on, every `TracePoint` enabled makes YJIT walk the whole heap with the
-  GVL held (12–22 ms a probe), and without it enabling costs microseconds. Keep it there.
+  GVL held (12–22 ms a probe) and throw its code away (pages ran 2 to 4 times slower for the next 250 requests),
+  and without it enabling costs microseconds. Keep it there, and never place a probe again after boot.
+- **`Coverage` counts in `lines` mode, and only the app's files.** `oneshot_lines` un-instruments a line the
+  first time it runs, whatever targeted `TracePoint` is on it (`rb_iseq_clear_event_flags` reads global hooks
+  alone; unfixed in Ruby's master), so a probe fired once a process. `lines` keeps every event, and YJIT side-exits
+  on each counted line: counting every gem cost 34% CPU on Packrat. `Coverage::AppFiles` is `load_iseq`, the one
+  prepend on a Ruby class the gem has: a file it compiles with `compile_file` gets no place in Coverage's result,
+  so it compiles every file under RubyGems' and Ruby's directories. It reads those directories, never `Rails.root`:
+  asked from inside a `require` while `config/application.rb` defines the application, `Rails.root` builds a
+  second application. `eval` cannot be kept out, so a gem's generated methods are counted (a sixth of the counted
+  line runs on Packrat's pages).
 - Service objects: `new(args)`, `call` returns `self`, results on readers.
 - Comment only what the code cannot say. Requires at the top of a file, except where a comment says
   why one must wait (the logs SDK; instrumentation gems).

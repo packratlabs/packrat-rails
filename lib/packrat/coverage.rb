@@ -1,4 +1,6 @@
 require "coverage"
+require "rbconfig"
+require "set"
 
 module Packrat
   # Which lines of the app's own code ran, so Packrat can say how much of a pull request's change ran in
@@ -7,14 +9,20 @@ module Packrat
   # required. Bootsnap leaves its compiled-code cache alone while Coverage runs. `eval: true` counts templates,
   # which Action View compiles under the template's own path (Ruby 3.2 and later report them).
   #
-  # Each process sends, every five minutes and at exit, the lines that ran for the first time since its last
-  # report: one log line a file under the scope `packrat.coverage`. What loading ran is `boot`; everything after
-  # it is `runtime`.
+  # It counts in `lines` mode, never `oneshot_lines`: oneshot takes a line's event off its instruction the first
+  # time the line runs, and the event of a probe on that line (Packrat::Probes) goes with it. `lines` keeps every
+  # event, so YJIT compiles no line that is counted, which costs a third of the CPU when every gem is counted too.
+  # `AppFiles` therefore keeps the gems and Ruby's own library out of the count.
+  #
+  # Each process sends, every five minutes and at exit, the lines that ran for the first time since it booted:
+  # one log line a file under the scope `packrat.coverage`. What loading ran is `boot`; everything after it is
+  # `runtime`, a line that ran in both included.
   module Coverage
     SCOPE = "packrat.coverage".freeze
     EVERY = 300
     DIRS = %w[app/ lib/ config/].freeze
     SOURCES = %w[.rb .erb].freeze
+    LOCK = Mutex.new
 
     class << self
       attr_accessor :provider
@@ -26,11 +34,28 @@ module Packrat
 
         return if ::Coverage.running?
 
-        ::Coverage.start(oneshot_lines: true, eval: true)
+        hook = RubyVM::InstructionSequence.singleton_class if defined?(RubyVM::InstructionSequence)
+        hook.prepend(AppFiles) unless hook.nil? || hook.include?(AppFiles)
+        ::Coverage.start(lines: true, eval: true)
         @ours = true
       end
 
       def ours? = @ours == true
+
+      # The runtime lines already sent, by file, so each is sent once.
+      def sent = @sent ||= Hash.new { |files, file| files[file] = Set.new }
+
+      # Whether a file Ruby is about to load is a gem's or Ruby's own. Read from where RubyGems and Ruby keep
+      # them, never from Rails.root: asking Rails for its root while config/application.rb is still defining the
+      # application builds a second one.
+      def library?(path) = path.start_with?(*libraries)
+
+      def libraries
+        @libraries ||= begin
+          dirs = Gem.path + [ Gem.default_dir ] + RbConfig::CONFIG.values_at("rubylibdir", "sitedir", "vendordir")
+          dirs.compact.flat_map { |dir| [ dir, (File.realpath(dir) rescue nil) ] }.compact.uniq.map { |dir| "#{dir}/" }
+        end
+      end
 
       # Once the gem has decided. Sending: report what loading ran and watch. Not sending: stop counting.
       def started(setup, root: Rails.root.to_s, at_exit: method(:at_exit))
@@ -63,11 +88,29 @@ module Packrat
         end
       end
 
-      def report = Report.new(phase: "runtime", root: @root).call
+      def report = LOCK.synchronize { Report.new(phase: "runtime", root: @root, sent:).call }
 
       def logger
         source = provider || (OpenTelemetry.logger_provider if OpenTelemetry.respond_to?(:logger_provider))
         source&.logger(name: SCOPE)
+      end
+    end
+
+    # Ruby asks `load_iseq` for each file it is about to load, and counts no file compiled here: only one it
+    # compiles itself gets a place in Coverage's result. So each file of a gem or of Ruby's own library is compiled
+    # here, as Bootsnap compiles it, and the gems and Rails run at full speed. Prepended in front of Bootsnap's
+    # hook, which answers nil while Coverage runs and is asked as before once this gem has stopped counting.
+    module AppFiles
+      def load_iseq(path)
+        return (super if defined?(super)) unless Packrat::Coverage.ours?
+        return unless Packrat::Coverage.library?(path)
+
+        begin
+          RubyVM::InstructionSequence.compile_file(path)
+        rescue ScriptError, StandardError
+          # Ruby compiles the file itself and raises what is wrong with it.
+          nil
+        end
       end
     end
 
@@ -84,10 +127,11 @@ module Packrat
 
       attr_reader :files
 
-      def initialize(phase:, root:, result: COVERAGE)
+      def initialize(phase:, root:, result: COVERAGE, sent: nil)
         @phase = phase
         @result = result
         @root = "#{root}/"
+        @sent = sent
       end
 
       def call
@@ -98,7 +142,8 @@ module Packrat
           file = path.delete_prefix(@root)
           next unless path.start_with?(@root) && file.start_with?(*DIRS) && file.end_with?(*SOURCES)
 
-          lines = Array(data[:oneshot_lines]).uniq.sort
+          lines = ran(data[:lines])
+          lines = lines.select { |line| @sent[file].add?(line) } if @sent
           @files[file] = lines if lines.any?
         end
         emit(logger)
@@ -106,6 +151,9 @@ module Packrat
       end
 
       private
+
+      # `lines` mode gives a count for each line since the last read, nil where no code is.
+      def ran(counts) = Array(counts).each_index.select { |index| counts[index]&.positive? }.map { |index| index + 1 }
 
       def emit(logger)
         # Without a timestamp the record is stored at time zero, outside every window a query reads.

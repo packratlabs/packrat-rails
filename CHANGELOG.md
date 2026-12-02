@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.2
+
+- **Every request that runs a changed line carries its pull request, with YJIT on too.** 0.6.1 placed a probe
+  again after each of its lines first ran, and skipped that under YJIT, where placing a probe stops the process.
+  The gem now counts lines with Ruby's `Coverage` in `lines` mode, which never removes a probe, so no probe is
+  placed twice.
+- **Only your app's files are counted.** `lines` mode stops YJIT compiling every line it counts. Counting every
+  gem as well cost 34% more CPU on Packrat's own pages, so the gem compiles the files of gems and of Ruby's
+  library itself, through `RubyVM::InstructionSequence.load_iseq`, which leaves them out of the count and at full
+  speed.
+- **What it costs.** Measured on Packrat's pages in production mode on Ruby 3.3.8, against 0.6.1: 1,500 requests
+  took 4.3 s of CPU against 4.2 s with YJIT on, and 5.4 s against 5.2 s with it off. A page that is mostly
+  templates took 1.6 ms against 1.5 ms. Memory did not change.
+  Code in `app/`, `lib/` and `config/` runs without YJIT, so a method there that does heavy computation in Ruby
+  is slower: a recursive Fibonacci ran 13 times slower than under YJIT. Set `PACKRAT_COVERAGE=false` if your app
+  has one.
+- A line that ran while the app booted and again in a request is now reported as run in a request.
+
 ## 0.6.1
 
 - **Every request that runs a changed line carries its pull request.** In 0.6.0 only the first request in each

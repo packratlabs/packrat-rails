@@ -123,13 +123,36 @@ request's change, so Packrat can say how much of each pull request ran and where
   under `app/`, `lib/` and `config/`. Templates are counted on Ruby 3.2 and later. If something else already
   runs `Coverage`, such as SimpleCov, the gem leaves it alone.
 - **Requests that ran a change.** While your app boots, each process asks Packrat once which lines its version's
-  pull requests changed, and puts a probe on each method that holds one. A request or job that runs one of those
-  lines carries the pull request's number. The probes are placed before Rails turns YJIT on, where they cost
+  pull requests changed, and puts a probe on each method that holds one. Every request or job that runs one of
+  those lines carries the pull request's number. The probes are placed before Rails turns YJIT on, where they cost
   microseconds; a version Packrat has no list for yet gets no probes. The list names each file by a hash of its
   path.
 
-`Coverage` makes Bootsnap skip its compiled-code cache, so boot takes longer. To turn either off, set
-`PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false`.
+### What it costs
+
+`Coverage` counts in `lines` mode, because its `oneshot_lines` mode removes a probe the first time its line runs.
+YJIT compiles no line that `Coverage` counts, so the gem keeps gems and Ruby's own library out of the count: it
+compiles their files itself, through `RubyVM::InstructionSequence.load_iseq`, in front of Bootsnap.
+
+Measured on Packrat's own pages, in production mode on Ruby 3.3.8 with YJIT on, over 1,500 requests:
+
+| | CPU | Home page, mostly templates |
+|---|---|---|
+| `PACKRAT_COVERAGE=false` | 4.4 s | 1.5 ms |
+| 0.6.1, `oneshot_lines` | 4.2 s | 1.5 ms |
+| 0.6.2, `lines` on the app's files | 4.3 s | 1.6 ms |
+| `lines` on every gem too, which the gem does not do | 34% more | 2.8 ms |
+
+With YJIT off the three are as close: 5.5 s, 5.2 s and 5.4 s.
+
+- Your own code in `app/`, `lib/` and `config/` runs without YJIT. A request that spends its time in Rails, the
+  database and templates does not notice. A method of yours that does heavy computation in Ruby does: a recursive
+  Fibonacci ran 13 times slower than under YJIT.
+- `Coverage` makes Bootsnap skip its compiled-code cache, so boot takes longer: 3.1 s against 2.3 s for Packrat.
+- Memory did not change.
+
+To turn either off, set `PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false`. With `PACKRAT_COVERAGE=false` the
+probes still tag every run.
 
 ## Documentation
 

@@ -1,6 +1,4 @@
 require "concurrent/map"
-require "concurrent/set"
-require "coverage"
 require "digest"
 require "json"
 require "net/http"
@@ -12,7 +10,8 @@ module Packrat
   # puts a TracePoint on each method that holds one of those lines, and the first time one of the lines runs in a
   # request or a job adds the pull request's number to that request's own span as `packrat.changed`. A template has
   # no method until it is first rendered, so its lines are probed when Action View compiles it. A file is named by
-  # the hash of its path, so the list says nothing about the app's code.
+  # the hash of its path, so the list says nothing about the app's code. A probe fires on every run of its lines
+  # only because Packrat::Coverage counts in `lines` mode: oneshot coverage takes a probe's event with its own.
   #
   # The probes are placed in the gem's after_initialize block, before Rails turns YJIT on (`:enable_yjit`). With
   # YJIT on, each TracePoint enabled makes YJIT throw its code away by walking the whole heap while holding the
@@ -45,8 +44,6 @@ module Packrat
       def placed = @placed ||= []
       # The methods already probed, so one is never probed twice.
       def probed = @probed ||= Set.new
-      # Probes whose line ran for the first time, to be placed again once the request or job ends.
-      def unarmed = @unarmed ||= Concurrent::Set.new
       # What makes the request, so a test can answer it.
       def http = @http || Net::HTTP
 
@@ -89,23 +86,12 @@ module Packrat
       end
 
       # Runs inside the app's own code, on a probed line, so nothing it does may raise there.
-      def hit(pull, probe = nil, line = nil)
-        unarmed << probe if probe&.first_run?(line) && ::Coverage.running? && !yjit?
+      def hit(pull)
         entry = roots[OpenTelemetry::Trace.current_span.context.trace_id] or return
         return if entry[1].include?(pull)
 
         entry[1] = (entry[1] + [ pull ]).sort
         entry[0].set_attribute(ATTRIBUTE, entry[1])
-      rescue StandardError
-        nil
-      end
-
-      # Oneshot line coverage takes a line's event off its instruction the first time the line runs, and with it the
-      # probe's, so a probe is placed again after each of its lines first runs. It cannot be from inside the probe,
-      # because coverage takes the event after the probe has run. With YJIT on, placing one stops the process for
-      # 12 to 22 ms, so there a line is seen only the first time it runs.
-      def rearm
-        unarmed.each { |probe| probe.enable(again: true) if unarmed.delete?(probe) }
       rescue StandardError
         nil
       end
@@ -148,7 +134,6 @@ module Packrat
         return unless entry && entry[0].equal?(span)
 
         Probes.roots.delete(span.context.trace_id)
-        Probes.rearm
       end
 
       def force_flush(timeout: nil) = SUCCESS
@@ -225,9 +210,8 @@ module Packrat
         mine = lines.slice(*lines_of(iseq))
         return [] if mine.empty? || !Probes.probed.add?([ method.owner, method.name ])
 
-        probe = Probe.new(nil, method, mine, template, Concurrent::Set.new)
-        probe.trace = TracePoint.new(:line) { |point| (pull = mine[point.lineno]) && Probes.hit(pull, probe, point.lineno) }
-        [ probe.enable ]
+        trace = TracePoint.new(:line) { |point| (pull = mine[point.lineno]) && Probes.hit(pull) }
+        [ Probe.new(trace, method, mine, template).enable ]
       rescue ArgumentError
         []
       end
@@ -278,15 +262,12 @@ module Packrat
       end
     end
 
-    # A TracePoint on one method. Enabled again without its target, a TracePoint traces every line in the process.
-    Probe = Struct.new(:trace, :method, :lines, :template, :ran) do
-      def enable(again: false)
-        trace.disable if again
-        trace.enable(target: method) unless trace.enabled?
+    # A TracePoint on one method.
+    Probe = Struct.new(:trace, :method, :lines, :template) do
+      def enable
+        trace.enable(target: method)
         self
       end
-
-      def first_run?(line) = ran.add?(line) ? true : false
 
       def disable
         trace.disable

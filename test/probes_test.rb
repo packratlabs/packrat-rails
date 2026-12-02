@@ -91,9 +91,9 @@ class ProbesTest < PackratTest
     assert_equal 0, Packrat::Probes.roots.size
   end
 
-  def test_a_probed_line_tags_every_request_while_oneshot_coverage_runs
+  def test_a_probed_line_tags_every_request_while_lines_coverage_runs
     started = !::Coverage.running?
-    ::Coverage.start(oneshot_lines: true) if started
+    ::Coverage.start(lines: true) if started
     load "#{@root}/app/lib/probe_target.rb"
     place([ [ 5, 601 ] ])
 

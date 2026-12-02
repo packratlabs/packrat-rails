@@ -28,7 +28,9 @@ class BootTest < Minitest::Test
     assert_includes result["boot_files"], "app/models/widget.rb"
     assert_equal [ { "probes.outcome" => "placed", "probes.methods" => 1, "yjit.enabled" => false } ], result["probes"]
     assert_equal true, result["yjit_now"], "Rails turned YJIT on after the probes were placed" unless result["yjit_now"].nil?
-    assert_equal [ 700 ], result["changed"]
+    assert_empty result["counted_gem_files"]
+    assert_operator result["loaded_after"], :>, 10
+    assert_equal [ 700, 700, 700 ], result["changed"], "a probed line is seen on every run"
   end
 
   def test_boots_when_action_controller_loaded_first
