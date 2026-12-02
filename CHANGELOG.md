@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- **Which code ran.** In production, each process sends the lines of your app that ran, and each request or
+  job that runs a line a pull request changed carries that pull request's number, so Packrat can say how much
+  of a pull request ran and in which requests. See [Which code ran](README.md#which-code-ran).
+  - The gem starts Ruby's `Coverage` when Bundler loads it, which makes Bootsnap skip its compiled-code
+    cache, so boot takes longer.
+  - It asks Packrat for its probe list once while the app boots, with a 2 second timeout.
+  - Set `PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false` to turn either off.
+
 ## 0.5.5
 
 - **Set how many spans one trace keeps.** Each process keeps the first 5,000 spans of a trace and

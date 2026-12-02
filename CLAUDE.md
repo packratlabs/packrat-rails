@@ -46,6 +46,12 @@ them for Packrat from environment variables, and adds no instrumentation of its 
   vendor name: not in a file name, config, the boot line or the README, only in the script's license
   header and `LICENSE-THIRD-PARTY`.
 - **Standard variables win.** The gem never writes `ENV`; it passes its values as arguments.
+- **Which code ran is `Packrat::Coverage` and `Packrat::Probes`, in production only.** `Coverage.begin` runs
+  when the gem is required, because `Coverage` counts only files loaded after it starts and Bundler loads the gem
+  before the app's code; it never starts when something else runs `Coverage`, and the decision stops it when the
+  gem sends nothing. `Probes.start` runs in `Packrat.start`, inside the gem's `after_initialize` block, which comes
+  before Rails' `:enable_yjit`: with YJIT on, every `TracePoint` enabled makes YJIT walk the whole heap with the
+  GVL held (12–22 ms a probe), and without it enabling costs microseconds. Keep it there.
 - Service objects: `new(args)`, `call` returns `self`, results on readers.
 - Comment only what the code cannot say. Requires at the top of a file, except where a comment says
   why one must wait (the logs SDK; instrumentation gems).

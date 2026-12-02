@@ -120,6 +120,12 @@ module Packrat
 
     # The most spans one trace keeps in a process; nil keeps them all. PACKRAT_TRACE_SPAN_LIMIT wins
     # over the initializer, and 0 means no limit.
+    # Which lines of the app ran (Packrat::Coverage) and which requests ran a pull request's change
+    # (Packrat::Probes), both on in production. PACKRAT_COVERAGE=false or PACKRAT_PROBES=false turns one off.
+    def coverage? = production? && !off?("PACKRAT_COVERAGE")
+    def probes? = production? && !off?("PACKRAT_PROBES")
+    def production? = rails_env == "production"
+
     def trace_span_limit
       value = [ present(@env["PACKRAT_TRACE_SPAN_LIMIT"]), @trace_span_limit ].compact.first
       limit = Integer(value.to_s, exception: false) if value
@@ -196,6 +202,10 @@ module Packrat
 
     def sdk_disabled?
       @env["OTEL_SDK_DISABLED"].to_s.strip.casecmp?("true")
+    end
+
+    def off?(name)
+      %w[0 false no].include?(present(@env[name]).to_s.downcase)
     end
 
     def flag?(name)

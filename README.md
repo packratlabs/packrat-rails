@@ -113,6 +113,24 @@ end
 The script tag carries your policy's nonce when Rails generates one, and it loads from your own host,
 so `script-src 'self'` allows it.
 
+## Which code ran
+
+In production, the gem tells Packrat which of your app's lines ran and which requests and jobs ran a pull
+request's change, so Packrat can say how much of each pull request ran and where.
+
+- **Lines that ran.** The gem starts Ruby's `Coverage` when Bundler loads it, before Rails loads your app's
+  code, and each process sends the lines that ran for the first time every five minutes. It counts only files
+  under `app/`, `lib/` and `config/`. Templates are counted on Ruby 3.2 and later. If something else already
+  runs `Coverage`, such as SimpleCov, the gem leaves it alone.
+- **Requests that ran a change.** While your app boots, each process asks Packrat once which lines its version's
+  pull requests changed, and puts a probe on each method that holds one. A request or job that runs one of those
+  lines carries the pull request's number. The probes are placed before Rails turns YJIT on, where they cost
+  microseconds; a version Packrat has no list for yet gets no probes. The list names each file by a hash of its
+  path.
+
+`Coverage` makes Bootsnap skip its compiled-code cache, so boot takes longer. To turn either off, set
+`PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false`.
+
 ## Documentation
 
 The [Ruby on Rails guide](https://packrat.sh/docs/ruby-on-rails) covers the generator's options,
