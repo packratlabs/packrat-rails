@@ -143,7 +143,7 @@ time it runs in a process and not again. The gem asks from its Railtie's initial
 ### What it costs
 
 - **Requests.** Nothing you can measure, unless a changed line is itself in a hot loop: each run of a probed line
-  costs about a microsecond. On Packrat's own pages, 1,500 requests took 4.1 s of CPU with or without a list, and
+  costs about 0.2 microseconds. On Packrat's own pages, 1,500 requests took 4.1 s of CPU with or without a list, and
   4.3 s with a probe on every line of the six busiest files.
 - **Boot.** `Coverage` makes Bootsnap skip its compiled-code cache: 3.0 s against 2.3 s for Packrat. The ask has
   a 2 second timeout. The probes are placed before Rails turns YJIT on, where each costs microseconds. A
