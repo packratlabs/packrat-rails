@@ -25,10 +25,13 @@ class BootTest < Minitest::Test
 
     assert_equal "configured", result["outcome"]
     assert result["coverage_ours"]
-    assert_includes result["boot_files"], "app/models/widget.rb"
-    assert_equal [ { "probes.outcome" => "placed", "probes.methods" => 1, "yjit.enabled" => false } ], result["probes"]
+    assert_equal({ "app/models/widget.rb" => "1,2", "app/models/gadget.rb" => "1,2" }, result["boot_files"].slice("app/models/widget.rb", "app/models/gadget.rb"),
+                 "the listed file's from its instruction sequence, the other's from Coverage")
+    assert_equal [ "gadget.rb" ], result["counted"], "the listed file is compiled outside Coverage"
+    assert_equal [ { "probes.outcome" => "placed", "probes.methods" => 1, "probes.once" => 0, "yjit.enabled" => false } ], result["probes"]
     assert_equal true, result["yjit_now"], "Rails turned YJIT on after the probes were placed" unless result["yjit_now"].nil?
-    assert_equal [ 700 ], result["changed"]
+    assert_equal [ 700, 700, 700 ], result["changed"], "a probed line is seen on every run, with YJIT on"
+    assert_equal "3", result["runtime_files"]["app/models/widget.rb"], "and reported as run, in Coverage's place"
   end
 
   def test_boots_when_action_controller_loaded_first

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.2
+
+- **Every request that runs a changed line carries its pull request, with YJIT on too.** Ruby's oneshot line
+  coverage removes a probe the first time its line runs. 0.6.1 placed the probe again, and skipped that under
+  YJIT, where placing a probe stops the process, so with YJIT on a line was tagged once a process. The gem now
+  asks Packrat for the changed lines before Rails loads your app's code, and compiles each file a pull request
+  changed outside `Coverage`, through `RubyVM::InstructionSequence.load_iseq`. A probe there is never removed,
+  and no probe is placed twice.
+- **A probe is on its line alone.** 0.6.1 traced every line of a method that held a changed line, which ran a
+  method with a loop in it 2.6 times slower. Each changed line of a Ruby file now has its own probe, and the rest
+  of the method runs as YJIT compiled it.
+- **A block in a class body is probed**, such as a scope or a callback. 0.6.1 probed methods alone.
+- **Templates are no longer counted by `Coverage`**, because it cannot leave one template out. The probes
+  report the changed lines of a template that ran.
+- **What it costs.** Measured on Packrat's pages in production mode on Ruby 3.3.8 with YJIT on, 1,500 requests
+  took 4.1 s of CPU, as on 0.6.1, and 4.3 s with a probe on every line of the six busiest files.
+- The boot log line under `packrat.probes` has `probes.once`: the changed lines in a file that loaded before the
+  list arrived, which are still tagged once a process.
+
 ## 0.6.1
 
 - **Every request that runs a changed line carries its pull request.** In 0.6.0 only the first request in each

@@ -1,5 +1,6 @@
 # Boots a production app with YJIT and a probe list waiting: the gem counts the app's own files, which load after
-# it, and places the probes before Rails turns YJIT on.
+# it, compiles the listed one outside Coverage, and places the probes before Rails turns YJIT on. A probed line is
+# then seen on every run.
 require "json"
 require "tmpdir"
 require "fileutils"
@@ -8,6 +9,7 @@ require "digest"
 ROOT = Dir.mktmpdir
 FileUtils.mkdir_p("#{ROOT}/app/models")
 File.write("#{ROOT}/app/models/widget.rb", "class Widget\n  def self.price(item)\n    item * 2\n  end\nend\n")
+File.write("#{ROOT}/app/models/gadget.rb", "class Gadget\n  def self.price(item)\n    item * 3\n  end\nend\n")
 
 require "action_controller/railtie"
 require "packrat-rails"
@@ -43,13 +45,18 @@ end
 Shop::App.initialize!
 
 changed = []
-Packrat::Probes.define_singleton_method(:hit) { |pull, *| changed << pull }
-Widget.price(2)
+original = Packrat::Probes.method(:hit)
+Packrat::Probes.define_singleton_method(:hit) { |pull, *rest| changed << pull; original.call(pull, *rest) }
+3.times { Widget.price(2) + Gadget.price(2) }
+counted = Coverage.peek_result.keys.map { File.basename(_1) }.grep(/widget|gadget/)
+Packrat::Coverage.report
 
 puts JSON.generate(
   outcome: Packrat.setup.outcome, coverage_ours: Packrat::Coverage.ours?,
-  boot_files: coverage.records.select { _1[:attributes]["coverage.phase"] == "boot" }.map { _1[:attributes]["coverage.file"] },
-  probes: probes.records.map { _1[:attributes].slice("probes.outcome", "probes.methods", "yjit.enabled") },
+  boot_files: coverage.records.select { _1[:attributes]["coverage.phase"] == "boot" }.to_h { [ _1[:attributes]["coverage.file"], _1[:attributes]["coverage.lines"] ] },
+  runtime_files: coverage.records.select { _1[:attributes]["coverage.phase"] == "runtime" }.to_h { [ _1[:attributes]["coverage.file"], _1[:attributes]["coverage.lines"] ] },
+  counted:,
+  probes: probes.records.map { _1[:attributes].slice("probes.outcome", "probes.methods", "probes.once", "yjit.enabled") },
   yjit_now: defined?(RubyVM::YJIT) ? RubyVM::YJIT.enabled? : nil, changed:
 )
 $stdout.flush

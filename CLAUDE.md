@@ -49,9 +49,22 @@ them for Packrat from environment variables, and adds no instrumentation of its 
 - **Which code ran is `Packrat::Coverage` and `Packrat::Probes`, in production only.** `Coverage.begin` runs
   when the gem is required, because `Coverage` counts only files loaded after it starts and Bundler loads the gem
   before the app's code; it never starts when something else runs `Coverage`, and the decision stops it when the
-  gem sends nothing. `Probes.start` runs in `Packrat.start`, inside the gem's `after_initialize` block, which comes
-  before Rails' `:enable_yjit`: with YJIT on, every `TracePoint` enabled makes YJIT walk the whole heap with the
-  GVL held (12–22 ms a probe), and without it enabling costs microseconds. Keep it there.
+  gem sends nothing. `Probes.start` places the probes in `Packrat.start`, inside the gem's `after_initialize`
+  block, which comes before Rails' `:enable_yjit`: with YJIT on, every `TracePoint` enabled makes YJIT walk the
+  whole heap with the GVL held (12–25 ms a probe) and throw its code away (pages ran 2 to 4 times slower for the
+  next 250 requests), and without it enabling costs microseconds. Keep it there, and never place a probe again
+  after boot.
+- **A file a pull request changed is compiled outside `Coverage`.** `oneshot_lines` un-instruments a line the
+  first time it runs, whatever targeted `TracePoint` is on it (`rb_iseq_clear_event_flags` reads global hooks
+  alone; Ruby's master has the same code), so a probe in a counted file fires once a process. `Probes.ask` gets
+  the list from the Railtie's initializer, before `config/initializers` and the app's code load, and
+  `Probes::Uncounted` (`load_iseq`, prepended in front of Bootsnap's) compiles each listed file with
+  `compile_file`, which gives it no place in Coverage's result. The probes report those files' lines
+  (`loaded_lines`, `ran_lines`). Templates are not counted at all, because `eval: true` cannot leave one out.
+  **Do not count in `lines` mode instead**: it keeps every event, YJIT then compiles no counted line, and Packrat's
+  ingest ran 70% slower with only its own files counted (34% more CPU on its pages with every gem counted).
+  Never read `Rails.root` or `Rails.application` from `load_iseq`: asked during a `require` while
+  `config/application.rb` defines the application, it builds a second application.
 - Service objects: `new(args)`, `call` returns `self`, results on readers.
 - Comment only what the code cannot say. Requires at the top of a file, except where a comment says
   why one must wait (the logs SDK; instrumentation gems).
