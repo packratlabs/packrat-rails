@@ -45,8 +45,11 @@ class ProbesTest < PackratTest
 
   def teardown
     Packrat::Probes.placed.each(&:disable)
-    [ Packrat::Probes.placed, Packrat::Probes.probed, Packrat::Probes.templates, Packrat::Probes.roots ].each(&:clear)
+    [ Packrat::Probes.placed, Packrat::Probes.probed, Packrat::Probes.templates, Packrat::Probes.roots, Packrat::Probes.compiled, Packrat::Probes.ran ].each(&:clear)
+    Packrat::Probes.asked = nil
+    Packrat::Probes.uncounted = {}
     Object.send(:remove_const, :ProbeTarget)
+    Object.send(:remove_const, :ProbeShop) if defined?(ProbeShop)
     Packrat::Probes.http = nil
     Packrat::Probes.log_provider = nil
     ActiveSupport::Notifications.unsubscribe(Packrat::Probes.subscriber) if Packrat::Probes.subscriber
@@ -91,17 +94,69 @@ class ProbesTest < PackratTest
     assert_equal 0, Packrat::Probes.roots.size
   end
 
-  def test_a_probed_line_tags_every_request_while_oneshot_coverage_runs
+  SHOP = <<~RUBY.freeze
+    module ProbeShop
+      RATE = 2
+
+      def self.price(item)
+        item * RATE
+      end
+
+      DOUBLE = ->(item) do
+        item * 2
+      end
+    end
+  RUBY
+
+  # As the boot does it: the list arrives, then the file loads, then the probes are placed.
+  def boot_with(list)
+    File.write("#{@root}/app/lib/probe_shop.rb", SHOP)
+    answering([ "200", JSON.generate(files: list) ])
+    Packrat::Probes.ask(config: config({ "SOURCE_VERSION" => "v1" }), root: @root)
+    load "#{@root}/app/lib/probe_shop.rb"
+    start(env: { "SOURCE_VERSION" => "v1" })
+  end
+
+  def test_a_listed_file_is_compiled_outside_coverage_and_its_lines_tag_every_run
     started = !::Coverage.running?
     ::Coverage.start(oneshot_lines: true) if started
-    load "#{@root}/app/lib/probe_target.rb"
-    place([ [ 5, 601 ] ])
+    placement = boot_with({ hashed("app/lib/probe_shop.rb") => [ [ 5, 610 ], [ 9, 611 ] ], hashed("app/lib/probe_target.rb") => [ [ 5, 601 ] ] })
 
-    3.times { |n| @tracer.in_span("GET /cart #{n}") { ProbeTarget.price(2) } }
+    3.times { |n| @tracer.in_span("GET /shop #{n}") { ProbeShop.price(2) + ProbeShop::DOUBLE.call(2) } }
+    2.times { |n| @tracer.in_span("GET /cart #{n}") { ProbeTarget.price(2) } }
 
-    assert_equal [ [ 601 ] ] * 3, 3.times.map { |n| changed("GET /cart #{n}") }
+    assert_equal [ [ 610, 611 ] ] * 3, 3.times.map { |n| changed("GET /shop #{n}") }, "a method's line and a class body's block, on every run"
+    refute_includes ::Coverage.peek_result.keys, "#{@root}/app/lib/probe_shop.rb"
+    assert_equal({ "#{@root}/app/lib/probe_shop.rb" => [ 1, 2, 4, 8 ] }, Packrat::Probes.loaded_lines, "what loading the file ran")
+    assert_equal({ "#{@root}/app/lib/probe_shop.rb" => [ 5, 9 ], "#{@root}/app/lib/probe_target.rb" => [ 5 ] }, Packrat::Probes.ran_lines, "by the path the app loaded, not the real one")
+    assert_empty Packrat::Probes.ran_lines, "each line once"
+    assert_equal 1, placement.once, "probe_target.rb loaded before the list arrived, so Coverage counts it"
+    assert_equal 1, records.last[:attributes]["probes.once"]
+    assert_empty Packrat::Probes.uncounted, "a file loaded after boot is Ruby's to compile"
   ensure
     ::Coverage.result(stop: true, clear: true) if started
+  end
+
+  def test_asks_again_when_the_app_names_itself_otherwise_than_the_gem_guessed
+    boot_with({ hashed("app/lib/probe_shop.rb") => [ [ 5, 610 ] ] })
+    assert_equal 0, records.last[:attributes]["probes.once"]
+
+    Packrat::Probes.placed.each(&:disable)
+    Packrat::Probes.probed.clear
+    answering([ "200", JSON.generate(files: { hashed("app/lib/probe_target.rb") => [ [ 5, 601 ] ] }) ])
+    Packrat::Probes.start(SETUP.new(:appended, "storefront", "production", "v1"), config: config, provider: @provider, root: @root)
+
+    assert_equal [ "storefront", "production", "v1" ], Packrat::Probes.asked.identity
+    assert_equal 1, records.last[:attributes]["probes.methods"]
+  end
+
+  def test_a_listed_file_that_does_not_compile_is_left_for_ruby_to_raise
+    File.write("#{@root}/app/lib/probe_shop.rb", "def (\n")
+    answering([ "200", JSON.generate(files: { hashed("app/lib/probe_shop.rb") => [ [ 1, 610 ] ] }) ])
+    Packrat::Probes.ask(config: config, root: @root)
+
+    assert_raises(SyntaxError) { load "#{@root}/app/lib/probe_shop.rb" }
+    assert_empty Packrat::Probes.compiled
   end
 
   def test_places_nothing_once_the_budget_is_spent
@@ -115,7 +170,7 @@ class ProbesTest < PackratTest
     FileUtils.mkdir_p("#{@root}/app/views/probe")
     File.write("#{@root}/app/views/probe/show.html.erb", "<p>\n<%= 1 + 1 %>\n</p>\n")
     Packrat::Probes.place({ hashed("app/views/probe/show.html.erb") => [ [ 2, 602 ] ] }, root: @root)
-    Packrat::Probes.subscriber = ActiveSupport::Notifications.subscribe(Packrat::Probes::COMPILED) { |event| Packrat::Probes.compiled(event.payload[:identifier]) }
+    Packrat::Probes.subscriber = ActiveSupport::Notifications.subscribe(Packrat::Probes::COMPILED) { |event| Packrat::Probes.compiled_template(event.payload[:identifier]) }
     view = ->(**locals) { ActionView::Base.with_empty_template_cache.with_view_paths([ "#{@root}/app/views" ]).render(template: "probe/show", locals:) }
 
     @tracer.in_span("GET /probe") { view.call }
@@ -132,12 +187,14 @@ class ProbesTest < PackratTest
     answering([ "202", "" ], [ "200", JSON.generate(files: { hashed("app/lib/probe_target.rb") => [ [ 5, 601 ] ] }) ])
 
     assert_nil start
-    start
+    assert_nil start, "asked once: a list not ready at boot is not asked for again"
+    Packrat::Probes.asked = nil
+    start(env: { "SOURCE_VERSION" => "v1" })
     @tracer.in_span("GET /on") { ProbeTarget.price(2) }
 
     assert_equal [ 601 ], changed("GET /on")
     assert_equal "packrat.probes", Packrat::Probes.log_provider.name
-    assert_equal %w[not_ready placed], records.map { _1[:attributes]["probes.outcome"] }
+    assert_equal %w[not_ready not_ready placed], records.map { _1[:attributes]["probes.outcome"] }
     assert_equal({ "probes.methods" => 1, "probes.lines" => 1, "probes.skipped" => 0, "yjit.enabled" => Packrat::Probes.yjit? },
                  records.last[:attributes].slice("probes.methods", "probes.lines", "probes.skipped", "yjit.enabled"))
   end

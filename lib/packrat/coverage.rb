@@ -4,8 +4,11 @@ module Packrat
   # Which lines of the app's own code ran, so Packrat can say how much of a pull request's change ran in
   # production. Ruby's Coverage counts only files loaded after it starts, and Bundler.require loads this gem
   # before Rails loads the app's initializers and eager-loads app/ and lib/, so `begin` starts it when the gem is
-  # required. Bootsnap leaves its compiled-code cache alone while Coverage runs. `eval: true` counts templates,
-  # which Action View compiles under the template's own path (Ruby 3.2 and later report them).
+  # required. Bootsnap leaves its compiled-code cache alone while Coverage runs.
+  #
+  # Oneshot coverage takes a probe off a line the first time the line runs (see Packrat::Probes), so two things
+  # are not counted here: a file a pull request changed, which Probes compiles itself, and every template, because
+  # `eval: true` cannot leave one template out. The probes report the lines they see run of both.
   #
   # Each process sends, every five minutes and at exit, the lines that ran for the first time since its last
   # report: one log line a file under the scope `packrat.coverage`. What loading ran is `boot`; everything after
@@ -26,7 +29,7 @@ module Packrat
 
         return if ::Coverage.running?
 
-        ::Coverage.start(oneshot_lines: true, eval: true)
+        ::Coverage.start(oneshot_lines: true)
         @ours = true
       end
 
@@ -43,7 +46,7 @@ module Packrat
         end
 
         @root = root
-        Report.new(phase: "boot", root:).call
+        Report.new(phase: "boot", root:, probed: -> { Probes.loaded_lines }).call
         Process.singleton_class.prepend(AfterFork)
         watch
         # Registered after the gem's own at_exit, so it runs before the exporter shuts down.
@@ -63,7 +66,7 @@ module Packrat
         end
       end
 
-      def report = Report.new(phase: "runtime", root: @root).call
+      def report = Report.new(phase: "runtime", root: @root, probed: -> { Probes.ran_lines }).call
 
       def logger
         source = provider || (OpenTelemetry.logger_provider if OpenTelemetry.respond_to?(:logger_provider))
@@ -84,9 +87,11 @@ module Packrat
 
       attr_reader :files
 
-      def initialize(phase:, root:, result: COVERAGE)
+      # `probed` answers path => lines for the files Coverage does not count.
+      def initialize(phase:, root:, result: COVERAGE, probed: -> { {} })
         @phase = phase
         @result = result
+        @probed = probed
         @root = "#{root}/"
       end
 
@@ -94,12 +99,12 @@ module Packrat
         logger = Coverage.logger or return self
 
         @files = {}
-        @result.call.each do |path, data|
+        counted = @result.call.transform_values { |data| Array(data[:oneshot_lines]) }
+        counted.merge(@probed.call) { |_, lines, more| lines + more }.each do |path, lines|
           file = path.delete_prefix(@root)
           next unless path.start_with?(@root) && file.start_with?(*DIRS) && file.end_with?(*SOURCES)
 
-          lines = Array(data[:oneshot_lines]).uniq.sort
-          @files[file] = lines if lines.any?
+          @files[file] = lines.uniq.sort if lines.any?
         end
         emit(logger)
         self

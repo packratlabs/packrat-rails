@@ -49,6 +49,13 @@ class CoverageTest < PackratTest
     assert_equal [ [ "app/models/archive.rb", "4" ] ], lines
   end
 
+  def test_adds_the_lines_the_probes_saw_in_files_coverage_does_not_count
+    probed = -> { { "/workspace/app/models/cart.rb" => [ 9, 4 ], "/workspace/app/lib/duck.rb" => [ 3, 20 ], "/elsewhere/x.rb" => [ 1 ] } }
+    Packrat::Coverage::Report.new(phase: "runtime", root: "/workspace", result: -> { { "/workspace/app/lib/duck.rb" => { oneshot_lines: [ 12, 3 ] } } }, probed:).call
+
+    assert_equal [ [ "app/lib/duck.rb", "3,12,20" ], [ "app/models/cart.rb", "4,9" ] ], lines
+  end
+
   def test_reads_nothing_from_coverage_without_a_logger
     Packrat::Coverage.provider = Struct.new(:none) { def logger(name:) = nil }.new
 
@@ -68,7 +75,7 @@ class CoverageTest < PackratTest
       end
     end
 
-    assert_equal [ { oneshot_lines: true, eval: true } ], calls
+    assert_equal [ { oneshot_lines: true } ], calls
     assert Packrat::Coverage.ours?
   end
 

@@ -9,7 +9,12 @@ module Packrat
       Packrat.guard("browser events") do
         app.config.middleware.use(Browser) if Packrat.config.allowed?
       end
+      # Before config/initializers and the app's code load, so a file a pull request changed is not yet loaded.
+      Packrat.guard("probes") { Probes.ask }
     end
+
+    # An app whose initializer sets the ingest key has it by now, and its app/ is still to load.
+    config.before_eager_load { Packrat.guard("probes") { Probes.ask } }
 
     # Registered when the gem is required, so a controller defined before boot ends has the macros too.
     ActiveSupport.on_load(:action_controller) do
