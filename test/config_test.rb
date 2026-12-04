@@ -187,4 +187,43 @@ class ConfigTest < PackratTest
     refute_includes config.to_s, CANARY
     assert_includes config.inspect, "[redacted]"
   end
+
+  def test_settings_name_where_each_value_came_from
+    source = ->(name, env = {}, **options) { config(env, **options).settings.to_h { |row| [ row[0], row[2] ] }.fetch(name) }
+
+    {
+      [ "service.name", {}, {} ] => "the Rails application's module",
+      [ "service.name", {}, { app_module: "Storefront" } ] => "the Rails application's module (Storefront)",
+      [ "service.name", { "OTEL_SERVICE_NAME" => "api" }, {} ] => "OTEL_SERVICE_NAME",
+      [ "service.name", { "OTEL_RESOURCE_ATTRIBUTES" => "service.name=api" }, {} ] => "OTEL_RESOURCE_ATTRIBUTES",
+      [ "service.name", {}, { app_name: nil } ] => "none set",
+      [ "deployment.environment.name", {}, {} ] => "RAILS_ENV",
+      [ "deployment.environment.name", { "OTEL_RESOURCE_ATTRIBUTES" => "deployment.environment=qa" }, {} ] => "OTEL_RESOURCE_ATTRIBUTES",
+      [ "service.version", {}, {} ] => "none set",
+      [ "service.version", { "SOURCE_VERSION" => "abc" }, {} ] => "SOURCE_VERSION",
+      [ "service.instance.id", {}, {} ] => "the hostname",
+      [ "service.instance.id", { "DYNO" => "web.1" }, {} ] => "DYNO",
+      [ "ingest_key", { "PACKRAT_INGEST_KEY" => "" }, {} ] => "none set",
+      [ "ingest_url", { "PACKRAT_INGEST_URL" => "" }, {} ] => "default",
+      [ "privacy", { "PACKRAT_PRIVACY" => "strict" }, {} ] => "PACKRAT_PRIVACY",
+      [ "coverage", {}, { rails_env: "development" } ] => "RAILS_ENV (production only)",
+      [ "coverage", { "PACKRAT_COVERAGE" => "false" }, {} ] => "PACKRAT_COVERAGE",
+      [ "probes", {}, {} ] => "default"
+    }.each do |(name, env, options), expected|
+      assert_equal expected, source.(name, env, **options), [ name, env, options ].inspect
+    end
+  end
+
+  def test_settings_name_the_initializer
+    config = config({ "PACKRAT_INGEST_KEY" => "", "PACKRAT_INGEST_URL" => "" })
+    config.ingest_key = CANARY
+    config.privacy = "strict"
+    config.browser = false
+    sources = config.settings.to_h { |name, value, source| [ name, [ value, source ] ] }
+
+    assert_equal %w[set config.ingest_key], sources["ingest_key"]
+    assert_equal %w[strict config.privacy], sources["privacy"]
+    assert_equal %w[off config.browser], sources["browser"]
+    refute_includes config.settings.inspect, CANARY
+  end
 end

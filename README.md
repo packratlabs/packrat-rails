@@ -152,6 +152,15 @@ time it runs in a process and not again. The gem asks from its Railtie's initial
 
 To turn either off, set `PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false`.
 
+## The boot line
+
+Each process that sends data sends one log line when it boots, under the scope `packrat.boot`. It lists every
+setting the gem chose and where the value came from, such as a service name taken from the Rails application's
+module because `OTEL_SERVICE_NAME` is unset, and the command that started the process (`rails db:migrate`, `puma`).
+It names the command and Rake tasks only, never their other arguments, and says whether an ingest key is set,
+never the key. Packrat shows it with each of your app's hosts, so you can see why an app reports under a name or
+environment you didn't expect.
+
 ## Documentation
 
 The [Ruby on Rails guide](https://packrat.sh/docs/ruby-on-rails) covers the generator's options,

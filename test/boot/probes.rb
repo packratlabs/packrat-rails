@@ -26,6 +26,7 @@ class Capture
 end
 Packrat::Coverage.provider = coverage = Capture.new
 Packrat::Probes.log_provider = probes = Capture.new
+Packrat::Boot.log_provider = boot = Capture.new
 connection = Object.new
 connection.define_singleton_method(:get) do |*|
   Struct.new(:code, :body).new("200", JSON.generate(files: { Digest::SHA256.hexdigest("app/models/widget.rb") => [ [ 3, 700 ] ] }))
@@ -57,6 +58,7 @@ puts JSON.generate(
   runtime_files: coverage.records.select { _1[:attributes]["coverage.phase"] == "runtime" }.to_h { [ _1[:attributes]["coverage.file"], _1[:attributes]["coverage.lines"] ] },
   counted:,
   probes: probes.records.map { _1[:attributes].slice("probes.outcome", "probes.methods", "probes.once", "yjit.enabled") },
+  boot: boot.records.map { _1[:attributes] },
   yjit_now: defined?(RubyVM::YJIT) ? RubyVM::YJIT.enabled? : nil, changed:
 )
 $stdout.flush

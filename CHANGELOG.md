@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+The first release on rubygems.org since 0.5.5. The 0.6 releases reached Git only, so this one brings their
+changes too: in production, each process sends the lines of your app that ran, and each request or job that runs
+a line a pull request changed carries that pull request's number. See the 0.6.0 to 0.6.3 entries below.
+
+- **The boot line.** Each process that sends data sends one log line when it boots, under `packrat.boot`:
+  every setting the gem chose with where it came from (`boot.settings`), and the command that started the
+  process (`boot.command`). It tells you why an app reports as `storefront_web` rather than `storefront`: the name came from
+  the Rails application's module because `OTEL_SERVICE_NAME` was unset. It says whether an ingest key is set,
+  never the key, and names the command and Rake tasks, never their other arguments.
+
 ## 0.6.3
 
 - **A Heroku build sends nothing.** Heroku's Ruby buildpack boots the app with `bin/rails runner` to read its

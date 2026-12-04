@@ -17,11 +17,12 @@ module Packrat
     REDACTED = "[redacted]".freeze
     DISTRO_ATTRIBUTES = { "telemetry.distro.name" => "packrat-rails", "telemetry.distro.version" => VERSION }.freeze
 
-    attr_reader :rails_env, :app_name, :redactor
+    attr_reader :rails_env, :app_name, :app_module, :redactor
     attr_writer :ingest_key, :ingest_url, :privacy, :redact_keys, :redact_patterns, :debug_export, :browser, :trace_span_limit
 
-    def initialize(env: ENV, rails_env: nil, app_name: nil, tasks: nil, program: $PROGRAM_NAME)
+    def initialize(env: ENV, rails_env: nil, app_name: nil, app_module: nil, tasks: nil, program: $PROGRAM_NAME)
       @env = env
+      @app_module = app_module
       @tasks = tasks
       @program = program
       @rails_env = rails_env.to_s
@@ -158,11 +159,27 @@ module Packrat
         end
         version = service_version
         attributes["service.version"] = version if version && !env_attributes.key?("service.version")
-        # DYNO names the process on Heroku and build.io: web.1, worker.2.
-        attributes["service.instance.id"] = present(@env["DYNO"]) || Socket.gethostname unless env_attributes.key?("service.instance.id")
+        attributes["service.instance.id"] = instance_id unless env_attributes.key?("service.instance.id")
         # Packrat reads telemetry.distro.name to tell this gem's data from a hand-built setup.
         DISTRO_ATTRIBUTES.each { |name, value| attributes[name] = value unless env_attributes.key?(name) }
       end
+    end
+
+    # Each setting the gem chose, and where it came from: [name, value, source]. Packrat::Boot sends it, so a name
+    # nobody recognizes can be traced to the variable, or the lack of one, that gave it.
+    def settings
+      [
+        [ "service.name", service_name, service_name_source ],
+        [ "deployment.environment.name", environment, environment_source ],
+        [ "service.version", service_version, service_version_source ],
+        [ "service.instance.id", instance_id, instance_id_source ],
+        [ "ingest_key", key ? "set" : "unset", chosen("PACKRAT_INGEST_KEY", @ingest_key, "config.ingest_key", "none set") ],
+        [ "ingest_url", url, chosen("PACKRAT_INGEST_URL", @ingest_url, "config.ingest_url", "default") ],
+        [ "privacy", privacy, chosen("PACKRAT_PRIVACY", @privacy, "config.privacy", "default") ],
+        [ "coverage", coverage? ? "on" : "off", switch_source("PACKRAT_COVERAGE") ],
+        [ "probes", probes? ? "on" : "off", switch_source("PACKRAT_PROBES") ],
+        [ "browser", browser? ? "on" : "off", @browser.nil? ? "default" : "config.browser" ]
+      ]
     end
 
     def set?(name)
@@ -183,6 +200,50 @@ module Packrat
     alias to_s inspect
 
     private
+
+    # DYNO names the process on Heroku and build.io: web.1, worker.2.
+    def instance_id
+      env_attributes["service.instance.id"] || present(@env["DYNO"]) || Socket.gethostname
+    end
+
+    def service_name_source
+      if set?("OTEL_SERVICE_NAME") then "OTEL_SERVICE_NAME"
+      elsif env_attributes["service.name"] then "OTEL_RESOURCE_ATTRIBUTES"
+      elsif app_name then "the Rails application's module#{" (#{app_module})" if app_module}"
+      else "none set"
+      end
+    end
+
+    def environment_source
+      env_attributes["deployment.environment.name"] || env_attributes["deployment.environment"] ? "OTEL_RESOURCE_ATTRIBUTES" : "RAILS_ENV"
+    end
+
+    def service_version_source
+      return "OTEL_RESOURCE_ATTRIBUTES" if env_attributes["service.version"]
+
+      COMMIT_VARIABLES.find { |name| set?(name) } || "none set"
+    end
+
+    def instance_id_source
+      if env_attributes["service.instance.id"] then "OTEL_RESOURCE_ATTRIBUTES"
+      elsif set?("DYNO") then "DYNO"
+      else "the hostname"
+      end
+    end
+
+    def chosen(variable, assigned, setting, fallback)
+      if set?(variable) then variable
+      elsif present(assigned) then setting
+      else fallback
+      end
+    end
+
+    def switch_source(variable)
+      if set?(variable) then variable
+      elsif production? then "default"
+      else "RAILS_ENV (production only)"
+      end
+    end
 
     # The SDK reads OTEL_RESOURCE_ATTRIBUTES the same way: split on commas, then on "=".
     def env_attributes
