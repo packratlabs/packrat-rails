@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.3
+
+- **A Heroku build sends nothing.** Heroku's Ruby buildpack boots the app with `bin/rails runner` to read its
+  config, and from 0.6.2 that boot sent about 520 lines of code coverage, filed under the release being replaced.
+  The gem now treats a process run from `/tmp/build_` as the build, as it does `assets:precompile`.
+
 ## 0.6.2
 
 - **Every request that runs a changed line carries its pull request, with YJIT on too.** Ruby's oneshot line
