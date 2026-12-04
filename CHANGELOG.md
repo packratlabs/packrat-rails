@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.6.3
+
+- **A Heroku build sends nothing.** Heroku's Ruby buildpack boots the app with `bin/rails runner` to read its
+  config, and from 0.6.2 that boot sent about 520 lines of code coverage, filed under the release being replaced.
+  The gem now treats a process run from `/tmp/build_` as the build, as it does `assets:precompile`.
+
+## 0.6.2
+
+- **Every request that runs a changed line carries its pull request, with YJIT on too.** Ruby's oneshot line
+  coverage removes a probe the first time its line runs. 0.6.1 placed the probe again, and skipped that under
+  YJIT, where placing a probe stops the process, so with YJIT on a line was tagged once a process. The gem now
+  asks Packrat for the changed lines before Rails loads your app's code, and compiles each file a pull request
+  changed outside `Coverage`, through `RubyVM::InstructionSequence.load_iseq`. A probe there is never removed,
+  and no probe is placed twice.
+- **A probe is on its line alone.** 0.6.1 traced every line of a method that held a changed line, which ran a
+  method with a loop in it 2.6 times slower. Each changed line of a Ruby file now has its own probe, and the rest
+  of the method runs as YJIT compiled it.
+- **A block in a class body is probed**, such as a scope or a callback. 0.6.1 probed methods alone.
+- **Templates are no longer counted by `Coverage`**, because it cannot leave one template out. The probes
+  report the changed lines of a template that ran.
+- **What it costs.** Measured on Packrat's pages in production mode on Ruby 3.3.8 with YJIT on, 1,500 requests
+  took 4.1 s of CPU, as on 0.6.1, and 4.3 s with a probe on every line of the six busiest files.
+- The boot log line under `packrat.probes` has `probes.once`: the changed lines in a file that loaded before the
+  list arrived, which are still tagged once a process.
+
+## 0.6.1
+
+- **Every request that runs a changed line carries its pull request.** In 0.6.0 only the first request in each
+  process that ran a line was tagged, because Ruby's oneshot line coverage removes the line's event, and the
+  probe's with it, the first time the line runs. Each probe is now placed again after each of its lines first runs.
+  With YJIT on, placing a probe stops the process for 12 to 22 ms, so there a line is still tagged only the first
+  time it runs in a process.
+
+## 0.6.0
+
+- **Which code ran.** In production, each process sends the lines of your app that ran, and each request or
+  job that runs a line a pull request changed carries that pull request's number, so Packrat can say how much
+  of a pull request ran and in which requests. See [Which code ran](README.md#which-code-ran).
+  - The gem starts Ruby's `Coverage` when Bundler loads it, which makes Bootsnap skip its compiled-code
+    cache, so boot takes longer.
+  - It asks Packrat for its probe list once while the app boots, with a 2 second timeout.
+  - Set `PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false` to turn either off.
+
 ## 0.5.5
 
 - **Set how many spans one trace keeps.** Each process keeps the first 5,000 spans of a trace and

@@ -11,6 +11,8 @@ require_relative "packrat/otel/query_names"
 require_relative "packrat/otel"
 require_relative "packrat/rack_span"
 require_relative "packrat/browser"
+require_relative "packrat/coverage"
+require_relative "packrat/probes"
 
 module Packrat
   class << self
@@ -33,6 +35,8 @@ module Packrat
       @setup = Otel::Setup.new(
         config:, logger: Rails.logger, errors: Rails.error, filters: Rails.application.config.filter_parameters
       ).call
+      guard("coverage") { Coverage.started(@setup) }
+      guard("probes") { Probes.start(@setup) }
       ActiveSupport.run_load_hooks(:packrat, @setup)
     end
 
@@ -56,6 +60,9 @@ module Packrat
     end
   end
 end
+
+# When Bundler.require loads the gem, before Rails loads the app's initializers and code, so they are counted.
+Packrat.guard("coverage") { Packrat::Coverage.begin }
 
 # Last: an app that loaded ActionController::Base before this gem runs the Railtie's on_load hook at once,
 # and the hook calls Packrat.guard.

@@ -12,15 +12,18 @@ module Packrat
     PRIVACY = %w[standard strict].freeze
     # A platform's build runs these with the new code, minutes before any process serves it.
     BUILD_TASKS = %w[assets:precompile assets:clean].freeze
+    # Heroku's Ruby buildpack also boots the app with `bin/rails runner` to read its config, from here.
+    BUILD_DIRECTORY = "/tmp/build_".freeze
     REDACTED = "[redacted]".freeze
     DISTRO_ATTRIBUTES = { "telemetry.distro.name" => "packrat-rails", "telemetry.distro.version" => VERSION }.freeze
 
     attr_reader :rails_env, :app_name, :redactor
     attr_writer :ingest_key, :ingest_url, :privacy, :redact_keys, :redact_patterns, :debug_export, :browser, :trace_span_limit
 
-    def initialize(env: ENV, rails_env: nil, app_name: nil, tasks: nil)
+    def initialize(env: ENV, rails_env: nil, app_name: nil, tasks: nil, program: $PROGRAM_NAME)
       @env = env
       @tasks = tasks
+      @program = program
       @rails_env = rails_env.to_s
       @app_name = app_name
     end
@@ -51,7 +54,7 @@ module Packrat
       if rails_env == "test" then nil
       elsif flag?("PACKRAT_DISABLED") then "PACKRAT_DISABLED is set, so nothing is sent"
       elsif sdk_disabled? then "OTEL_SDK_DISABLED is true, so nothing is sent"
-      elsif building? then "this is the asset build, so nothing is sent"
+      elsif building? then "this is the build, so nothing is sent"
       elsif key.nil? then "no ingest key is set (PACKRAT_INGEST_KEY or config.ingest_key), so nothing is sent"
       end
     end
@@ -120,6 +123,12 @@ module Packrat
 
     # The most spans one trace keeps in a process; nil keeps them all. PACKRAT_TRACE_SPAN_LIMIT wins
     # over the initializer, and 0 means no limit.
+    # Which lines of the app ran (Packrat::Coverage) and which requests ran a pull request's change
+    # (Packrat::Probes), both on in production. PACKRAT_COVERAGE=false or PACKRAT_PROBES=false turns one off.
+    def coverage? = production? && !off?("PACKRAT_COVERAGE")
+    def probes? = production? && !off?("PACKRAT_PROBES")
+    def production? = rails_env == "production"
+
     def trace_span_limit
       value = [ present(@env["PACKRAT_TRACE_SPAN_LIMIT"]), @trace_span_limit ].compact.first
       limit = Integer(value.to_s, exception: false) if value
@@ -191,11 +200,15 @@ module Packrat
 
     def building?
       tasks = @tasks || (defined?(Rake) && Rake.respond_to?(:application) ? Rake.application.top_level_tasks : [])
-      tasks.intersect?(BUILD_TASKS)
+      tasks.intersect?(BUILD_TASKS) || @program.to_s.start_with?(BUILD_DIRECTORY)
     end
 
     def sdk_disabled?
       @env["OTEL_SDK_DISABLED"].to_s.strip.casecmp?("true")
+    end
+
+    def off?(name)
+      %w[0 false no].include?(present(@env[name]).to_s.downcase)
     end
 
     def flag?(name)

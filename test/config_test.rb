@@ -55,8 +55,16 @@ class ConfigTest < PackratTest
     building = Packrat::Config.new(env: { "PACKRAT_INGEST_KEY" => CANARY }, rails_env: "production", tasks: %w[assets:precompile])
 
     refute building.allowed?
-    assert_equal "this is the asset build, so nothing is sent", building.off_reason
+    assert_equal "this is the build, so nothing is sent", building.off_reason
     assert Packrat::Config.new(env: { "PACKRAT_INGEST_KEY" => CANARY }, rails_env: "production", tasks: %w[db:migrate]).enabled?
+  end
+
+  def test_a_rails_runner_in_the_heroku_build_sends_nothing
+    runner = Packrat::Config.new(env: { "PACKRAT_INGEST_KEY" => CANARY }, rails_env: "production", tasks: [], program: "/tmp/build_265b2d54/bin/rails")
+
+    refute runner.allowed?
+    assert_equal "this is the build, so nothing is sent", runner.off_reason
+    assert Packrat::Config.new(env: { "PACKRAT_INGEST_KEY" => CANARY }, rails_env: "production", tasks: [], program: "/app/bin/rails").enabled?
   end
 
   def test_the_key_from_the_initializer

@@ -113,6 +113,45 @@ end
 The script tag carries your policy's nonce when Rails generates one, and it loads from your own host,
 so `script-src 'self'` allows it.
 
+## Which code ran
+
+In production, the gem tells Packrat which of your app's lines ran and which requests and jobs ran a pull
+request's change, so Packrat can say how much of each pull request ran and where.
+
+- **Lines that ran.** The gem starts Ruby's `Coverage` when Bundler loads it, before Rails loads your app's
+  code, and each process sends the lines that ran for the first time every five minutes. It counts only files
+  under `app/`, `lib/` and `config/`. If something else already runs `Coverage`, such as SimpleCov, the gem
+  leaves it alone.
+- **Requests that ran a change.** While your app boots, each process asks Packrat once which lines its version's
+  pull requests changed, and puts a probe on each one. Every request or job that runs one of those lines carries
+  the pull request's number. The list names each file by a hash of its path, and a version Packrat has no list
+  for yet gets no probes.
+
+### How the two work together
+
+Ruby's `Coverage` removes a probe from a line the first time the line runs. So the gem asks for the list before
+Rails loads your app's code, and compiles each file on it outside `Coverage`, through
+`RubyVM::InstructionSequence.load_iseq`, in front of Bootsnap. The probes report which lines of those files ran.
+Templates are compiled outside `Coverage` too, and the probes report their changed lines.
+
+A file that loads before the list arrives is counted by `Coverage`, and a changed line in it is tagged the first
+time it runs in a process and not again. The gem asks from its Railtie's initializer, which runs before
+`config/initializers`, when `PACKRAT_INGEST_KEY` is set, and before the eager load when
+`config/initializers/packrat.rb` sets the key. The boot log line under `packrat.probes` counts those lines as
+`probes.once`.
+
+### What it costs
+
+- **Requests.** Nothing you can measure, unless a changed line is itself in a hot loop: each run of a probed line
+  costs about 0.2 microseconds. On Packrat's own pages, 1,500 requests took 4.1 s of CPU with or without a list, and
+  4.3 s with a probe on every line of the six busiest files.
+- **Boot.** `Coverage` makes Bootsnap skip its compiled-code cache: 3.0 s against 2.3 s for Packrat. The ask has
+  a 2 second timeout. The probes are placed before Rails turns YJIT on, where each costs microseconds. A
+  template's probe is placed when the template first compiles, with YJIT on, which stops the process for about
+  20 ms; the gem places at most 20 of those a process.
+
+To turn either off, set `PACKRAT_COVERAGE=false` or `PACKRAT_PROBES=false`.
+
 ## Documentation
 
 The [Ruby on Rails guide](https://packrat.sh/docs/ruby-on-rails) covers the generator's options,
