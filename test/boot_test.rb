@@ -32,6 +32,9 @@ class BootTest < Minitest::Test
     assert_equal true, result["yjit_now"], "Rails turned YJIT on after the probes were placed" unless result["yjit_now"].nil?
     assert_equal [ 700, 700, 700 ], result["changed"], "a probed line is seen on every run, with YJIT on"
     assert_equal "3", result["runtime_files"]["app/models/widget.rb"], "and reported as run, in Coverage's place"
+    boot = result["boot"].sole
+    assert_equal [ "shop", "the Rails application's module (Shop)" ], JSON.parse(boot["boot.settings"]).first.values_at("value", "source")
+    refute_includes boot.to_s, "packrat_ingest_boot"
   end
 
   def test_boots_when_action_controller_loaded_first

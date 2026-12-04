@@ -13,6 +13,7 @@ require_relative "packrat/rack_span"
 require_relative "packrat/browser"
 require_relative "packrat/coverage"
 require_relative "packrat/probes"
+require_relative "packrat/boot"
 
 module Packrat
   class << self
@@ -20,9 +21,10 @@ module Packrat
     attr_accessor :registered
 
     def config
-      @config ||= Config.new(
-        env: ENV, rails_env: Rails.env, app_name: Rails.application.class.module_parent_name.underscore
-      )
+      @config ||= begin
+        app_module = Rails.application.class.module_parent_name
+        Config.new(env: ENV, rails_env: Rails.env, app_name: app_module.underscore, app_module:)
+      end
     end
 
     # Packrat.configure { |config| config.ingest_key = "..." }, from config/initializers/packrat.rb.
@@ -37,6 +39,7 @@ module Packrat
       ).call
       guard("coverage") { Coverage.started(@setup) }
       guard("probes") { Probes.start(@setup) }
+      guard("boot line") { Boot.new(@setup).call }
       ActiveSupport.run_load_hooks(:packrat, @setup)
     end
 

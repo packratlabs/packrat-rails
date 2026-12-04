@@ -56,9 +56,9 @@ class PackratTest < Minitest::Test
     end
   end
 
-  def config(env = {}, rails_env: "production", app_name: "shop")
+  def config(env = {}, rails_env: "production", app_name: "shop", app_module: nil)
     Packrat::Config.new(env: { "PACKRAT_INGEST_KEY" => CANARY, "PACKRAT_INGEST_URL" => URL }.merge(env),
-                        rails_env:, app_name:)
+                        rails_env:, app_name:, app_module:)
   end
 
   # Runs Setup with fake instrumentations and no at_exit hook, so a test leaves nothing behind.
