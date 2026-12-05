@@ -128,6 +128,8 @@ module Packrat
     # (Packrat::Probes), both on in production. PACKRAT_COVERAGE=false or PACKRAT_PROBES=false turns one off.
     def coverage? = production? && !off?("PACKRAT_COVERAGE")
     def probes? = production? && !off?("PACKRAT_PROBES")
+    # Values read out of the app's own variables for a check (Packrat::Probes::Capture), so off unless asked for.
+    def captures? = probes? && flag?("PACKRAT_CAPTURES")
     def production? = rails_env == "production"
 
     def trace_span_limit
@@ -178,6 +180,7 @@ module Packrat
         [ "privacy", privacy, chosen("PACKRAT_PRIVACY", @privacy, "config.privacy", "default") ],
         [ "coverage", coverage? ? "on" : "off", switch_source("PACKRAT_COVERAGE") ],
         [ "probes", probes? ? "on" : "off", switch_source("PACKRAT_PROBES") ],
+        [ "captures", captures? ? "on" : "off", switch_source("PACKRAT_CAPTURES") ],
         [ "browser", browser? ? "on" : "off", @browser.nil? ? "default" : "config.browser" ]
       ]
     end

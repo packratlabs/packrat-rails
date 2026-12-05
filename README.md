@@ -127,6 +127,16 @@ request's change, so Packrat can say how much of each pull request ran and where
   the pull request's number. The list names each file by a hash of its path, and a version Packrat has no list
   for yet gets no probes.
 
+- **Captures**, off unless you set `PACKRAT_CAPTURES=true`. A check Packrat drafts for a pull request can need a
+  value your app does not record, such as how many rows a job wrote. The list then names a variable of a changed
+  method, and the gem reads it when that method returns and adds it to the request's or job's span as
+  `packrat.capture.<name>`. Packrat names only variables in methods the pull request changed. The gem reads a
+  local, an instance variable or the return value, alone or followed by `.size`, `.present?`, `.nil?` or
+  `.class`. It evaluates nothing from the list and calls no method your app defines: it keeps a number, true,
+  false, nil, a Symbol or a String of up to 100 characters, and names any other object by its class. It never
+  reads a variable named like a credential (`api_key`, `token`), and a string goes through the same redaction as
+  every other attribute.
+
 ### How the two work together
 
 Ruby's `Coverage` removes a probe from a line the first time the line runs. So the gem asks for the list before

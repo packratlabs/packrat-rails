@@ -46,7 +46,7 @@ class BootLineTest < PackratTest
                    "ingest_url" => [ URL, "PACKRAT_INGEST_URL" ],
                    "privacy" => %w[standard default],
                    "coverage" => %w[on default],
-                   "probes" => %w[on default],
+                   "probes" => %w[on default], "captures" => %w[off default],
                    "browser" => %w[on default] }, settings(boot))
   end
 

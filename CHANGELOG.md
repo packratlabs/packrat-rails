@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+- **Captures.** For an app that sets `PACKRAT_CAPTURES=true`, the list of changed lines can also name values to
+  read for a check Packrat drafted: a variable of a changed method, an instance variable or the method's return
+  value, alone or followed by one of `.size`, `.present?`, `.nil?` and `.class`. The gem reads it when the method
+  returns and puts it on the request's or job's span as `packrat.capture.<name>`, the first value in each trace.
+  Nothing from the list is evaluated, and the gem calls no method your app defines: a value is kept only when it
+  is a number, true, false, nil, a Symbol or a String of up to 100 characters, and any other object is named by
+  its class. A variable named like a credential is never read. The boot line under `packrat.probes` counts them
+  as `probes.captures`.
+
 ## 0.7.0
 
 The first release on rubygems.org since 0.5.5. The 0.6 releases reached Git only, so this one brings their
