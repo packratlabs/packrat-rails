@@ -24,6 +24,10 @@ module Packrat
   # YJIT on, each TracePoint enabled makes YJIT throw its code away by walking the whole heap while holding the
   # GVL: 12 to 22 ms a probe, and pages then ran 2 to 4 times slower for the next 250 requests. Without YJIT it
   # costs microseconds. So no probe is placed again, and a version whose list is not ready at boot is not probed.
+  #
+  # **A capture reads one value a check needs**, for an app that sets PACKRAT_CAPTURES=true: the list names a
+  # changed line, a variable of its method and the attribute to keep it as, and `Capture` reads the variable when
+  # that method returns, onto the request's own span. See `Capture` for what it will read.
   module Probes
     ATTRIBUTE = "packrat.changed".freeze
     SCOPE = "packrat.probes".freeze
@@ -70,7 +74,9 @@ module Packrat
         self.asked = Asked.new(identity:)
         begin
           service, env, version = identity
-          asked.files = Ask.new(url: config.url, key: config.key, service:, env:, version:).call.files
+          answer = Ask.new(url: config.url, key: config.key, service:, env:, version:).call
+          asked.files = answer.files
+          asked.captures = answer.captures if config.captures?
         rescue StandardError => error
           asked.failed = error
         end
@@ -90,15 +96,15 @@ module Packrat
         identity = [ setup.service, setup.environment, setup.version ]
         self.asked = nil unless asked&.identity == identity
         answer = ask(config:, root:, identity:)
-        placement = place(answer.files, root:) if answer.files
+        placement = place(answer.files, root:, captures: answer.captures || {}) if answer.files
         self.uncounted = {}
         log(placement:, ms: (answer.ms + (clock - started) * 1000).round(1), yjit:, failed: answer.failed)
         placement
       end
 
-      def place(files, root:, budget: BUDGET)
+      def place(files, root:, budget: BUDGET, captures: {})
         LOCK.synchronize do
-          placement = Placement.new(files, root:, budget:, compiled:).call
+          placement = Placement.new(files, root:, budget:, compiled:, captures:).call
           templates.merge!(placement.templates)
           placed.concat(placement.placed)
           placement
@@ -126,6 +132,23 @@ module Packrat
 
         entry[1] = (entry[1] + [ pull ]).sort
         entry[0].set_attribute(ATTRIBUTE, entry[1])
+      rescue StandardError
+        nil
+      end
+
+      # Runs as a probed method returns, inside the app's own code. A trace keeps the first value of each capture,
+      # so a method a request calls a thousand times is read once.
+      def capture(point, reads)
+        entry = roots[OpenTelemetry::Trace.current_span.context.trace_id] or return
+        reads.each do |read|
+          next if entry[2].key?(read.key)
+
+          value = Capture.value(point, read)
+          next if Capture::NOTHING.equal?(value)
+
+          entry[2][read.key] = true
+          entry[0].set_attribute(read.key, value)
+        end
       rescue StandardError
         nil
       end
@@ -167,7 +190,7 @@ module Packrat
         logger.on_emit(body: "probes", severity_text: "INFO", timestamp: Time.now, attributes: {
           "probes.outcome" => outcome, "probes.ms" => ms, "probes.methods" => placement&.placed&.size || 0,
           "probes.lines" => placement&.lines || 0, "probes.skipped" => placement&.skipped || 0,
-          "probes.once" => placement&.once || 0,
+          "probes.once" => placement&.once || 0, "probes.captures" => placement&.captures || 0,
           "probes.error" => failed&.class&.name, "yjit.enabled" => yjit, "process.pid" => Process.pid
         }.compact)
       end
@@ -183,7 +206,7 @@ module Packrat
         return if parent.valid? && !parent.remote?
 
         Probes.roots.clear if Probes.roots.size > MAX_ROOTS
-        Probes.roots[span.context.trace_id] = [ span, [] ]
+        Probes.roots[span.context.trace_id] = [ span, [], {} ]
       end
 
       def on_finish(span)
@@ -197,7 +220,92 @@ module Packrat
       def shutdown(timeout: nil) = SUCCESS
     end
 
-    Asked = Struct.new(:identity, :files, :failed, :ms, keyword_init: true)
+    Asked = Struct.new(:identity, :files, :captures, :failed, :ms, keyword_init: true)
+
+    # One value read for a check Packrat drafted: `[ line, name, read ]` in the list, where `read` is a local
+    # (`total`), an instance variable (`@total`) or `return`, the method's return value, alone or followed by one
+    # of `.size`, `.present?`, `.nil?` and `.class`. Nothing from the list is evaluated: the variable is read by
+    # name, and what follows it is worked out here, calling nothing an app could have redefined. So a value is kept
+    # as itself only when it is a number, true, false, nil, a Symbol or a String, and anything else is named by its
+    # class. A variable named like a credential is never read, and the scrubber redacts each string before it leaves.
+    module Capture
+      PREFIX = "packrat.capture.".freeze
+      NAME = /\A[a-z][a-z0-9_]{0,39}\z/
+      READ = /\A(?<variable>@?[a-z_][A-Za-z0-9_]*)(?:\.(?<step>size|present\?|nil\?|class))?\z/
+      MAX_CHARS = 100
+      NOTHING = Object.new.freeze
+      SIZED = [ Array, Hash, String, Set ].freeze
+      CLASS_OF = Kernel.instance_method(:class)
+      NAME_OF = Module.instance_method(:name)
+      IVAR_SET = Kernel.instance_method(:instance_variable_defined?)
+      IVAR = Kernel.instance_method(:instance_variable_get)
+
+      Read = Struct.new(:key, :variable, :step)
+
+      class << self
+        def parse(name, read)
+          match = READ.match(read.to_s) or return
+          return unless name.to_s.match?(NAME)
+          return if match[:variable].delete_prefix("@").match?(Otel::Scrubber::CREDENTIAL_PARAM)
+
+          Read.new("#{PREFIX}#{name}", match[:variable].to_sym, match[:step])
+        end
+
+        def value(point, read)
+          found = find(point, read.variable)
+          NOTHING.equal?(found) ? found : step(found, read.step)
+        end
+
+        private
+
+        def find(point, variable)
+          if variable == :return
+            point.return_value
+          elsif variable.start_with?("@")
+            IVAR_SET.bind_call(point.self, variable) ? IVAR.bind_call(point.self, variable) : NOTHING
+          else
+            binding = point.binding
+            binding.local_variable_defined?(variable) ? binding.local_variable_get(variable) : NOTHING
+          end
+        end
+
+        def step(found, step)
+          type = CLASS_OF.bind_call(found)
+          case step
+          when nil then plain(found, type)
+          when "nil?" then nil.equal?(found)
+          when "class" then NAME_OF.bind_call(type).to_s
+          when "size" then size(found, type)
+          when "present?"
+            if nil.equal?(found) || false.equal?(found) then false
+            elsif type == String then !found.strip.empty?
+            else
+              count = size(found, type)
+              NOTHING.equal?(count) ? !relation?(found) || NOTHING : count.positive?
+            end
+          end
+        end
+
+        def plain(found, type)
+          if type == String then found[0, MAX_CHARS]
+          elsif type == Symbol then found.name[0, MAX_CHARS]
+          elsif nil.equal?(found) then "nil"
+          elsif [ Integer, Float, TrueClass, FalseClass ].include?(type) then found
+          else "#<#{NAME_OF.bind_call(type)}>"
+          end
+        end
+
+        # A relation not yet loaded would run a query to answer, so it answers nothing.
+        def size(found, type)
+          if SIZED.include?(type) then found.size
+          elsif relation?(found) && found.loaded? then found.size
+          else NOTHING
+          end
+        end
+
+        def relation?(found) = defined?(::ActiveRecord::Relation) && ::ActiveRecord::Relation === found
+      end
+    end
 
     # Ruby asks `load_iseq` for each file it is about to load, and counts no file compiled here: only one it
     # compiles itself gets a place in Coverage's result. Prepended in front of Bootsnap's hook, which is asked for
@@ -218,7 +326,7 @@ module Packrat
 
     # One GET /v1/probes. `files` is nil while Packrat has no list for the version yet.
     class Ask
-      attr_reader :files
+      attr_reader :files, :captures
 
       def initialize(url:, key:, service:, env:, version:)
         @uri = URI("#{url}/v1/probes?#{URI.encode_www_form(service:, env:, version:)}")
@@ -231,7 +339,11 @@ module Packrat
             http.get(@uri.request_uri, "Authorization" => "Bearer #{@key}")
           end
         end
-        @files = JSON.parse(response.body)["files"] if response.code == "200"
+        if response.code == "200"
+          answer = JSON.parse(response.body)
+          @files = answer["files"]
+          @captures = answer["captures"]
+        end
         self
       end
     end
@@ -244,8 +356,9 @@ module Packrat
 
       attr_reader :placed, :templates, :skipped
 
-      def initialize(files, root:, budget: BUDGET, compiled: {})
+      def initialize(files, root:, budget: BUDGET, compiled: {}, captures: {})
         @files = files
+        @captures = captures || {}
         @root = "#{root}/"
         @budget = budget
         @compiled = compiled
@@ -263,13 +376,14 @@ module Packrat
           if Process.clock_gettime(Process::CLOCK_MONOTONIC) - started > @budget
             @skipped += lines.size
           else
-            @placed.concat(self.class.probe(target, lines, path:, counted:))
+            @placed.concat(self.class.probe(target, lines, path:, counted:, reads: reads(path)))
           end
         end
         self
       end
 
       def lines = placed.sum { |probe| probe.lines.size }
+      def captures = placed.sum { |probe| probe.reads.size }
 
       # The lines in files Coverage counts, where oneshot coverage takes the probe's event with its own.
       def once = placed.select(&:counted).sum { |probe| probe.lines.size }
@@ -300,18 +414,23 @@ module Packrat
       # one for its whole method, which counts only the listed lines, because it is placed with YJIT on, where
       # each enable is what costs. `path` is the file as the app loaded it, which is what Coverage's report knows
       # it by; an instruction sequence gives the real path, past any symlink.
-      def self.probe(target, lines, path:, template: false, counted: false)
+      #
+      # `reads` are the file's captures, [ line, Capture::Read ]: a method that holds one's line gets one more
+      # TracePoint, on its return. A block has no return of its own, so a capture in a scope or a callback is left out.
+      def self.probe(target, lines, path:, template: false, counted: false, reads: [])
         iseq = target.is_a?(RubyVM::InstructionSequence) ? target : RubyVM::InstructionSequence.of(target)
         return [] unless iseq
 
         mine = lines.slice(*lines_of(iseq))
         return [] if mine.empty? || !Probes.probed.add?([ iseq.absolute_path || iseq.path, iseq.first_lineno, iseq.label ])
 
-        probe = Probe.new([], target, mine, template, path, counted, {})
+        wanted = iseq.label.start_with?("block in ") ? [] : reads.filter_map { |line, read| read if mine.key?(line) }
+        probe = Probe.new([], target, mine, template, path, counted, {}, wanted)
         if template
           probe.traces << [ TracePoint.new(:line) { |point| (pull = mine[point.lineno]) && Probes.hit(pull, probe, point.lineno) }, nil ]
         else
           mine.each { |line, pull| probe.traces << [ TracePoint.new(:line) { Probes.hit(pull, probe, line) }, line ] }
+          probe.traces << [ TracePoint.new(:return) { |point| Probes.capture(point, wanted) }, nil ] if wanted.any?
         end
         probe.enable.traces.any? ? [ probe ] : []
       end
@@ -338,6 +457,15 @@ module Packrat
       end
 
       private
+
+      # A file's captures as [ line, Capture::Read ], leaving out any the gem does not read.
+      def reads(path)
+        @reads ||= {}
+        @reads[path] ||= Array(@captures[Digest::SHA256.hexdigest(path.delete_prefix(@root))]).filter_map do |line, name, read|
+          parsed = Capture.parse(name, read)
+          [ line, parsed ] if parsed
+        end
+      end
 
       # [ what to probe, its listed lines, its file, whether Coverage counts the file ], the newest pull request's
       # first.
@@ -377,9 +505,9 @@ module Packrat
       end
     end
 
-    # The TracePoints on one method or block, each with the line it is for (nil for the whole of it), and the
-    # lines seen to run.
-    Probe = Struct.new(:traces, :target, :lines, :template, :path, :counted, :seen) do
+    # The TracePoints on one method or block, each with the line it is for (nil for the whole of it), the
+    # lines seen to run, and the captures read when it returns.
+    Probe = Struct.new(:traces, :target, :lines, :template, :path, :counted, :seen, :reads) do
       # A line Ruby can place no event on is left out.
       def enable
         traces.select! do |trace, line|

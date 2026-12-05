@@ -50,6 +50,7 @@ class ProbesTest < PackratTest
     Packrat::Probes.uncounted = {}
     Object.send(:remove_const, :ProbeTarget)
     Object.send(:remove_const, :ProbeShop) if defined?(ProbeShop)
+    Object.send(:remove_const, :CaptureTarget) if defined?(CaptureTarget)
     Packrat::Probes.http = nil
     Packrat::Probes.log_provider = nil
     ActiveSupport::Notifications.unsubscribe(Packrat::Probes.subscriber) if Packrat::Probes.subscriber
@@ -225,5 +226,90 @@ class ProbesTest < PackratTest
     Packrat::Probes::Ask.new(url: "https://ingest.example", key: "packrat_ingest", service: "shop", env: "production", version: "v1").call
 
     assert_equal [ [ "/v1/probes?service=shop&env=production&version=v1", { "Authorization" => "Bearer packrat_ingest" } ] ], asked
+  end
+
+  CAPTURED = <<~RUBY.freeze
+    class CaptureTarget
+      Sale = Struct.new(:size)
+
+      def initialize = @sold = 3
+
+      def total(items, api_key = "packrat_secret")
+        doubled = items.map { |each| each * 2 }
+        sale = Sale.new(:never_called)
+        label = "two words"
+        doubled.sum
+      end
+    end
+  RUBY
+
+  def capturing(*captures, lines: [ [ 7, 700 ], [ 10, 700 ] ])
+    File.write("#{@root}/app/lib/capture_target.rb", CAPTURED)
+    load "#{@root}/app/lib/capture_target.rb"
+    name = hashed("app/lib/capture_target.rb")
+    Packrat::Probes.place({ name => lines }, root: @root, captures: { name => captures })
+  end
+
+  def captured(name) = @exporter.finished_spans.find { |span| span.name == name }.attributes.select { |key, _| key.start_with?("packrat.capture.") }
+
+  def test_a_capture_reads_a_variable_of_the_changed_method_onto_the_requests_span
+    placement = capturing([ 7, "doubled", "doubled.size" ], [ 7, "sold", "@sold" ], [ 10, "answer", "return" ], [ 7, "label", "label" ],
+                          [ 7, "any", "doubled.present?" ], [ 7, "missing", "label.nil?" ], [ 7, "kind", "doubled.class" ])
+
+    assert_equal 7, placement.captures
+    @tracer.in_span("GET /cart") { @tracer.in_span("render") { CaptureTarget.new.total([ 1, 2 ]) } }
+
+    assert_equal({ "packrat.capture.doubled" => 2, "packrat.capture.sold" => 3, "packrat.capture.answer" => 6, "packrat.capture.label" => "two words",
+                   "packrat.capture.any" => true, "packrat.capture.missing" => false, "packrat.capture.kind" => "Array" }, captured("GET /cart"))
+    assert_equal [ 700 ], changed("GET /cart")
+  end
+
+  def test_a_trace_keeps_the_first_value_of_a_capture
+    capturing([ 7, "doubled", "doubled.size" ])
+
+    @tracer.in_span("job") do
+      CaptureTarget.new.total([ 1 ])
+      CaptureTarget.new.total([ 1, 2, 3 ])
+    end
+
+    assert_equal({ "packrat.capture.doubled" => 1 }, captured("job"))
+  end
+
+  def test_a_capture_calls_nothing_of_the_apps_own_objects
+    capturing([ 7, "sale", "sale" ], [ 7, "sale_size", "sale.size" ], [ 7, "sale_any", "sale.present?" ], [ 7, "sale_kind", "sale.class" ])
+
+    @tracer.in_span("GET /cart") { CaptureTarget.new.total([ 1 ]) }
+
+    assert_equal({ "packrat.capture.sale" => "#<CaptureTarget::Sale>", "packrat.capture.sale_any" => true, "packrat.capture.sale_kind" => "CaptureTarget::Sale" },
+                 captured("GET /cart"))
+  end
+
+  def test_a_capture_the_gem_does_not_read_is_left_out
+    placement = capturing([ 7, "key", "api_key" ], [ 7, "mapped", "doubled.map" ], [ 7, "code", "system('id')" ], [ 7, "Bad Name", "doubled" ],
+                          [ 7, "chain", "doubled.size.class" ], [ 7, "gone", "nowhere" ], [ 99, "elsewhere", "doubled" ])
+
+    assert_equal 1, placement.captures, "only the variable that is not there parses, and it reads as nothing"
+    @tracer.in_span("GET /cart") { CaptureTarget.new.total([ 1 ]) }
+
+    assert_empty captured("GET /cart")
+  end
+
+  def test_captures_are_placed_only_for_an_app_that_asks_for_them
+    File.write("#{@root}/app/lib/capture_target.rb", CAPTURED)
+    load "#{@root}/app/lib/capture_target.rb"
+    name = hashed("app/lib/capture_target.rb")
+    body = JSON.generate("files" => { name => [ [ 7, 700 ] ] }, "captures" => { name => [ [ 7, "doubled", "doubled.size" ] ] })
+
+    answering([ "200", body ])
+    assert_equal 0, start.captures
+    assert_equal 0, records.last[:attributes]["probes.captures"]
+
+    Packrat::Probes.placed.each(&:disable)
+    Packrat::Probes.placed.clear
+    Packrat::Probes.probed.clear
+    Packrat::Probes.asked = nil
+    answering([ "200", body ])
+    assert_equal 1, start(env: { "PACKRAT_CAPTURES" => "true" }).captures
+    assert_equal 1, records.last[:attributes]["probes.captures"]
   end
 end
