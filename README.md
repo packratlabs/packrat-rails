@@ -99,8 +99,10 @@ inside it is sent as `(hidden)`. The script also hides clicks inside `data-sentr
 ```
 
 The script redacts query string values in the URLs it sends, using the same parameter names the gem
-redacts on the server: credentials, your `filter_parameters` and `config.redact_keys`. With
-`config.privacy = :strict`, it sends URLs without their query strings and sends no click names.
+redacts on the server: credentials, your `filter_parameters` and `config.redact_keys`. In every string an
+event carries, such as a click's name or an error's message, it replaces email addresses with `[email]` and
+your `config.redact_patterns` with `[redacted]`. With `config.privacy = :strict`, it sends URLs without their
+query strings and names every click "Masked Element", unless the element sets `data-dd-action-name`.
 
 If your app sets a content security policy, allow the script to send to the ingest host:
 

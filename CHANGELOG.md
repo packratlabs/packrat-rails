@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.1
+
+- **Strict privacy hides what a click says.** A click is named by the text of the element clicked, so a click on
+  a link that shows a customer's email address sent the address. With `PACKRAT_PRIVACY=strict` the browser now
+  names it "Masked Element", unless the element sets `data-dd-action-name`.
+- **The browser redacts email addresses and your patterns.** In every privacy level, each string a browser event
+  carries (a click's name, an error's message, a URL) has its email addresses replaced with `[email]` and
+  `config.redact_patterns` replaced with `[redacted]`, before it leaves the page. The browser has no key to hash
+  an address with, so it is not the server's `[email:…]`. `PACKRAT_REDACT=-email` turns the addresses off, as it
+  does on the server.
+
 ## 0.8.0
 
 - **Captures.** For an app that sets `PACKRAT_CAPTURES=true`, the list of changed lines can also name values to
