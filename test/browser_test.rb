@@ -74,6 +74,16 @@ class BrowserTest < PackratTest
     assert_equal [ "ssn" ], settings.dig("redact", "keys")
   end
 
+  def test_the_config_carries_the_email_switch_and_the_apps_patterns
+    standard = config
+    standard.redact_patterns = [ /acct-\d+/i, "x.y" ]
+    settings = data_config(middleware(setup: run_setup(standard)))
+
+    assert_equal true, settings.dig("redact", "email")
+    assert_equal [ { "source" => "acct-\\d+", "flags" => "i" }, { "source" => "x\\.y", "flags" => "" } ], settings.dig("redact", "patterns")
+    assert_equal false, data_config(middleware(setup: run_setup(config({ "PACKRAT_REDACT" => "-email" })))).dig("redact", "email")
+  end
+
   def test_the_config_names_the_signed_in_user
     Object.const_set(:Current, Class.new { def self.user = Struct.new(:id).new(42) })
 

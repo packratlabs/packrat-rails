@@ -134,6 +134,8 @@ module Packrat
           redact: {
             segments: Otel::Scrubber::CREDENTIAL_SEGMENTS,
             keys: config.redact_keys,
+            email: config.redactions.include?("email"),
+            patterns: config.redact_patterns.map { |pattern| { source: pattern.source, flags: pattern.casefold? ? "i" : "" } },
             filters: Array(setup.filters).filter_map { |filter| filter.to_s if filter.is_a?(String) || filter.is_a?(Symbol) }
           }
         }.compact.freeze
